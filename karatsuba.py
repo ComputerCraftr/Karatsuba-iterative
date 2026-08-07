@@ -1,137 +1,359 @@
 """
-Copyright (c) 2021-2022 John "ComputerCraftr" Studnicka
+Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
 
-Iterative Karatsuba multiplication algorithm
+Optimized Iterative and Recursive Karatsuba multiplication algorithm
+with structural research metrics and zero-overhead hot paths.
 """
 
-from collections import deque
+from dataclasses import dataclass, field
 
 number_base_bit_shift = 16
 number_base = 1 << number_base_bit_shift  # 65536
+DEFAULT_CUTOFF_BITS = 1024
 
 
-# Base 65536 is two bytes per digit
-def integer_digits_base_n(number):
-    digits = 0
+@dataclass
+class KaratsubaStats:
+    eval_nodes: int = 0
+    base_multiplications: int = 0
+    base_limb_products: int = 0  # Weighted leaf work: sum(ceil(bx/16) * ceil(by/16))
+    splits: int = 0
+    max_frame_stack_size: int = 0
+    max_val_stack_size: int = 0
+    max_tree_depth: int = 0
 
-    # Divide by the base until the number is rounded down to zero
-    while number > 0:
-        digits += 1
-        number >>= number_base_bit_shift  # Right shifting by 16 bits is equivalent to dividing by 65536
+    # Planner metrics (for future dynamic-radix planner)
+    memo_probes: int = 0
+    memo_hits: int = 0
+    memoized_bits_of_work: int = 0
+    weighted_memoized_work_avoided: int = 0
+    candidate_plans_evaluated: int = 0
+    selected_split_distribution: list[int] = field(default_factory=list)
+    planner_time_seconds: float = 0.0
 
-    return digits
-
-
-def karatsuba_split_inputs(multiplicand, multiplier):
-    # m2 is half of the number of digits in the smaller multi
-    m2 = min(integer_digits_base_n(multiplicand), integer_digits_base_n(multiplier)) >> 1  # m // 2
-
-    # Calculate powers of the base to restore the proper number of digits to split numbers
-    m2_digit_shift_bits = m2 * number_base_bit_shift
-    m_digit_shift_bits = m2_digit_shift_bits << 1  # double m2 bits
-    # 1 << (16 * m2) = 2 ** (16 * m2) = 65536 ** m2
-
-    # Split the numbers to have half of the number of digits in the smaller multi - divide and conquer
-    # Remove the low digits using truncated division or right shifts
-    high1 = multiplicand >> m2_digit_shift_bits  # multiplicand // 65536 ** m2
-    high2 = multiplier >> m2_digit_shift_bits
-    # Remove the high digits using modulo or subtraction
-    low1 = multiplicand - (high1 << m2_digit_shift_bits)  # multiplicand % 65536 ** m2
-    low2 = multiplier - (high2 << m2_digit_shift_bits)
-
-    return [m_digit_shift_bits, m2_digit_shift_bits, high1, low1, high2, low2]
+    def pruned_work_fraction(self, baseline_work: int) -> float:
+        if baseline_work == 0:
+            return 0.0
+        return (baseline_work - self.base_limb_products) / baseline_work
 
 
-def karatsuba_multiply_iterative(multiplicand, multiplier):
-    # The node stack holds the input arguments to the Karatsuba multiplication function along with the branch of each
-    # node in the tree with respect to its parent
-    node_stack = deque([[multiplicand, multiplier, 0]])  # Assign root node with left branch 0
+def integer_digits_base_n(number: int) -> int:
+    bits = number.bit_length()
+    if bits == 0:
+        return 0
+    return (bits + number_base_bit_shift - 1) // number_base_bit_shift
 
-    # These stacks hold the results of lower depth calculations and maintain information about which higher order
-    # calculations they belong to
-    branch_path = deque()
-    m_stack = deque()
-    z_stack = [deque(), deque(), deque()]
-    leaf_count = 0
 
-    # Perform the depth first tree traversal and calculate the results - since the recursive Karatsuba multiplication
-    # function calls itself three times, this will be a ternary tree
-    while node_stack:
-        current_node = node_stack.pop()
-        multiplicand_temp = current_node[0]
-        multiplier_temp = current_node[1]
-        branch = current_node[2]
+def schoolbook_multiply(multiplicand: int, multiplier: int) -> int:
+    if multiplicand == 0 or multiplier == 0:
+        return 0
 
-        # Note: every node here is guaranteed to have 3 children if it is not a leaf
-        if multiplicand_temp >= number_base and multiplier_temp >= number_base:
-            intermediate_results = karatsuba_split_inputs(multiplicand_temp, multiplier_temp)
+    is_negative = (multiplicand < 0) ^ (multiplier < 0)
+    x = abs(multiplicand)
+    y = abs(multiplier)
 
-            m_digit_shift_temp = intermediate_results[0]
-            m2_digit_shift_temp = intermediate_results[1]
+    mask = (1 << number_base_bit_shift) - 1
+    limbs_x: list[int] = []
+    while x > 0:
+        limbs_x.append(x & mask)
+        x >>= number_base_bit_shift
 
-            high1 = intermediate_results[2]
-            low1 = intermediate_results[3]
-            high2 = intermediate_results[4]
-            low2 = intermediate_results[5]
+    limbs_y: list[int] = []
+    while y > 0:
+        limbs_y.append(y & mask)
+        y >>= number_base_bit_shift
 
-            # The last appended values here are traversed first due to the last in first out nature of stacks
-            node_stack.append([high1, high2, 2])  # z2 - right
-            node_stack.append([low1 + high1, low2 + high2, 1])  # z1 - center
-            node_stack.append([low1, low2, 0])  # z0 - left
+    res = 0
+    for i, xi in enumerate(limbs_x):
+        for j, yj in enumerate(limbs_y):
+            res += (xi * yj) << ((i + j) * number_base_bit_shift)
 
-            # The branch path and m stacks implicitly keep track of node depth while we are performing calculations
-            branch_path.append(branch)
-            m_stack.append([m_digit_shift_temp, m2_digit_shift_temp])
-            leaf_count = 0
+    return -res if is_negative else res
+
+
+def karatsuba_split_inputs(
+    multiplicand: int, multiplier: int
+) -> tuple[int, int, int, int, int, int]:
+    d1 = (
+        multiplicand.bit_length() + number_base_bit_shift - 1
+    ) // number_base_bit_shift
+    d2 = (multiplier.bit_length() + number_base_bit_shift - 1) // number_base_bit_shift
+    m2 = min(d1, d2) >> 1
+    if m2 == 0:
+        m2 = 1
+
+    m2_shift = m2 * number_base_bit_shift
+    m_shift = m2_shift << 1
+
+    mask = (1 << m2_shift) - 1
+    high1 = multiplicand >> m2_shift
+    low1 = multiplicand & mask
+    high2 = multiplier >> m2_shift
+    low2 = multiplier & mask
+
+    return (m_shift, m2_shift, high1, low1, high2, low2)
+
+
+def karatsuba_split_inputs_shift_subtract(
+    multiplicand: int, multiplier: int
+) -> tuple[int, int, int, int, int, int]:
+    d1 = (
+        multiplicand.bit_length() + number_base_bit_shift - 1
+    ) // number_base_bit_shift
+    d2 = (multiplier.bit_length() + number_base_bit_shift - 1) // number_base_bit_shift
+    m2 = min(d1, d2) >> 1
+    if m2 == 0:
+        m2 = 1
+
+    m2_shift = m2 * number_base_bit_shift
+    m_shift = m2_shift << 1
+
+    high1 = multiplicand >> m2_shift
+    high2 = multiplier >> m2_shift
+    low1 = multiplicand - (high1 << m2_shift)
+    low2 = multiplier - (high2 << m2_shift)
+
+    return (m_shift, m2_shift, high1, low1, high2, low2)
+
+
+def _karatsuba_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:
+    bx, by = x.bit_length(), y.bit_length()
+    if (
+        bx <= cutoff_bits
+        or by <= cutoff_bits
+        or bx <= number_base_bit_shift
+        or by <= number_base_bit_shift
+    ):
+        return x * y
+
+    d1 = (bx + number_base_bit_shift - 1) // number_base_bit_shift
+    d2 = (by + number_base_bit_shift - 1) // number_base_bit_shift
+    if (min(d1, d2)) >> 1 == 0:
+        return x * y
+
+    stack: list[tuple[int, int, int]] = [(1, x, y)]
+    val_stack: list[int] = []
+
+    while stack:
+        item = stack.pop()
+        if item[0] == 1:
+            cx, cy = item[1], item[2]
+            cbx, cby = cx.bit_length(), cy.bit_length()
+            if (
+                cbx <= cutoff_bits
+                or cby <= cutoff_bits
+                or cbx <= number_base_bit_shift
+                or cby <= number_base_bit_shift
+            ):
+                val_stack.append(cx * cy)
+            else:
+                cd1 = (cbx + number_base_bit_shift - 1) // number_base_bit_shift
+                cd2 = (cby + number_base_bit_shift - 1) // number_base_bit_shift
+                m2 = min(cd1, cd2) >> 1
+                if m2 == 0:
+                    val_stack.append(cx * cy)
+                else:
+                    m2_shift = m2 * number_base_bit_shift
+                    m_shift = m2_shift << 1
+                    mask = (1 << m2_shift) - 1
+                    high1 = cx >> m2_shift
+                    low1 = cx & mask
+                    high2 = cy >> m2_shift
+                    low2 = cy & mask
+
+                    stack.append((0, m_shift, m2_shift))
+                    stack.append((1, high1, high2))
+                    stack.append((1, low1 + high1, low2 + high2))
+                    stack.append((1, low1, low2))
         else:
-            # Leaf nodes are all single digit multiplications
-            # Calculate multiplicand * multiplier
-            z_stack[leaf_count].append(multiplicand_temp * multiplier_temp)
+            m_shift, m2_shift = item[1], item[2]
+            z2 = val_stack.pop()
+            z1 = val_stack.pop()
+            z0 = val_stack.pop()
+            val_stack.append((z2 << m_shift) + ((z1 - z2 - z0) << m2_shift) + z0)
 
-            # We take advantage of the fact that, while the child nodes can have additional branches at lower depths on
-            # the center or center and right nodes, the left node will always be a leaf
-            if leaf_count != 2:
-                leaf_count += 1
-
-        # We only need to check if the z2 stack is not empty here because the right z2 branch is always traversed last
-        # and this implies that the z0 and z1 stacks are also not empty, meaning there are still calculations to perform
-        while z_stack[2]:
-            last_branch = branch_path.pop()
-            m_pair = m_stack.pop()
-
-            m_digit_shift_bits = m_pair[0]
-            m2_digit_shift_bits = m_pair[1]
-
-            z0 = z_stack[0].pop()
-            z1 = z_stack[1].pop()
-            z2 = z_stack[2].pop()
-
-            # print('z0 = ' + str(z0) + ' z1 = ' + str(z1) + ' z2 = ' + str(z2))
-            result = (z2 << m_digit_shift_bits) + ((z1 - z2 - z0) << m2_digit_shift_bits) + z0
-            z_stack[last_branch].append(result)
-
-    # The final result is pushed onto the left z0 stack, so we return it here
-    return z_stack[0][0]
+    return val_stack[0]
 
 
-def karatsuba_multiply_recursive(multiplicand, multiplier):
-    # Calculate multiplicand * multiplier
-    if multiplicand < number_base or multiplier < number_base:
-        return multiplicand * multiplier
+def _karatsuba_multiply_iterative_stats(
+    x: int, y: int, cutoff_bits: int, stats: KaratsubaStats
+) -> int:
+    stack: list[tuple[int, int, int, int]] = [(1, x, y, 1)]
+    val_stack: list[int] = []
 
-    intermediate_results = karatsuba_split_inputs(multiplicand, multiplier)
+    while stack:
+        stats.max_frame_stack_size = max(stats.max_frame_stack_size, len(stack))
+        stats.max_val_stack_size = max(stats.max_val_stack_size, len(val_stack))
 
-    m_digit_shift_bits = intermediate_results[0]
-    m2_digit_shift_bits = intermediate_results[1]
+        item = stack.pop()
+        if item[0] == 1:
+            cx, cy, depth = item[1], item[2], item[3]
+            stats.eval_nodes += 1
+            stats.max_tree_depth = max(stats.max_tree_depth, depth)
 
-    high1 = intermediate_results[2]
-    low1 = intermediate_results[3]
-    high2 = intermediate_results[4]
-    low2 = intermediate_results[5]
+            cbx, cby = cx.bit_length(), cy.bit_length()
+            if (
+                cbx <= cutoff_bits
+                or cby <= cutoff_bits
+                or cbx <= number_base_bit_shift
+                or cby <= number_base_bit_shift
+            ):
+                stats.base_multiplications += 1
+                lx = (cbx + number_base_bit_shift - 1) // number_base_bit_shift
+                ly = (cby + number_base_bit_shift - 1) // number_base_bit_shift
+                stats.base_limb_products += lx * ly
+                val_stack.append(cx * cy)
+            else:
+                cd1 = (cbx + number_base_bit_shift - 1) // number_base_bit_shift
+                cd2 = (cby + number_base_bit_shift - 1) // number_base_bit_shift
+                m2 = min(cd1, cd2) >> 1
+                if m2 == 0:
+                    stats.base_multiplications += 1
+                    lx = (cbx + number_base_bit_shift - 1) // number_base_bit_shift
+                    ly = (cby + number_base_bit_shift - 1) // number_base_bit_shift
+                    stats.base_limb_products += lx * ly
+                    val_stack.append(cx * cy)
+                else:
+                    stats.splits += 1
+                    m2_shift = m2 * number_base_bit_shift
+                    m_shift = m2_shift << 1
+                    mask = (1 << m2_shift) - 1
+                    high1 = cx >> m2_shift
+                    low1 = cx & mask
+                    high2 = cy >> m2_shift
+                    low2 = cy & mask
 
-    z0 = karatsuba_multiply_recursive(low1, low2)
-    z1 = karatsuba_multiply_recursive(low1 + high1, low2 + high2)
-    z2 = karatsuba_multiply_recursive(high1, high2)
+                    stack.append((0, m_shift, m2_shift, 0))
+                    stack.append((1, high1, high2, depth + 1))
+                    stack.append((1, low1 + high1, low2 + high2, depth + 1))
+                    stack.append((1, low1, low2, depth + 1))
+        else:
+            m_shift, m2_shift = item[1], item[2]
+            z2 = val_stack.pop()
+            z1 = val_stack.pop()
+            z0 = val_stack.pop()
+            val_stack.append((z2 << m_shift) + ((z1 - z2 - z0) << m2_shift) + z0)
 
-    # print('z0 = ' + str(z0) + ' z1 = ' + str(z1) + ' z2 = ' + str(z2))
-    return (z2 << m_digit_shift_bits) + ((z1 - z2 - z0) << m2_digit_shift_bits) + z0
+    return val_stack[0]
+
+
+def karatsuba_multiply_iterative(
+    multiplicand: int,
+    multiplier: int,
+    cutoff_bits: int = DEFAULT_CUTOFF_BITS,
+    stats: KaratsubaStats | None = None,
+) -> int:
+    if multiplicand == 0 or multiplier == 0:
+        return 0
+
+    is_negative = (multiplicand < 0) ^ (multiplier < 0)
+    x = abs(multiplicand)
+    y = abs(multiplier)
+
+    if stats is None:
+        res = _karatsuba_multiply_iterative_fast(x, y, cutoff_bits)
+    else:
+        res = _karatsuba_multiply_iterative_stats(x, y, cutoff_bits, stats)
+
+    return -res if is_negative else res
+
+
+def _karatsuba_multiply_recursive_fast(x: int, y: int, cutoff_bits: int) -> int:
+    bx, by = x.bit_length(), y.bit_length()
+    if (
+        bx <= cutoff_bits
+        or by <= cutoff_bits
+        or bx <= number_base_bit_shift
+        or by <= number_base_bit_shift
+    ):
+        return x * y
+
+    d1 = (bx + number_base_bit_shift - 1) // number_base_bit_shift
+    d2 = (by + number_base_bit_shift - 1) // number_base_bit_shift
+    m2 = min(d1, d2) >> 1
+    if m2 == 0:
+        return x * y
+
+    m2_shift = m2 * number_base_bit_shift
+    m_shift = m2_shift << 1
+    mask = (1 << m2_shift) - 1
+    high1 = x >> m2_shift
+    low1 = x & mask
+    high2 = y >> m2_shift
+    low2 = y & mask
+
+    z0 = _karatsuba_multiply_recursive_fast(low1, low2, cutoff_bits)
+    z1 = _karatsuba_multiply_recursive_fast(low1 + high1, low2 + high2, cutoff_bits)
+    z2 = _karatsuba_multiply_recursive_fast(high1, high2, cutoff_bits)
+
+    return (z2 << m_shift) + ((z1 - z2 - z0) << m2_shift) + z0
+
+
+def _karatsuba_multiply_recursive_stats(
+    x: int, y: int, cutoff_bits: int, stats: KaratsubaStats, depth: int = 1
+) -> int:
+    stats.eval_nodes += 1
+    stats.max_tree_depth = max(stats.max_tree_depth, depth)
+
+    bx, by = x.bit_length(), y.bit_length()
+    if (
+        bx <= cutoff_bits
+        or by <= cutoff_bits
+        or bx <= number_base_bit_shift
+        or by <= number_base_bit_shift
+    ):
+        stats.base_multiplications += 1
+        lx = (bx + number_base_bit_shift - 1) // number_base_bit_shift
+        ly = (by + number_base_bit_shift - 1) // number_base_bit_shift
+        stats.base_limb_products += lx * ly
+        return x * y
+
+    d1 = (bx + number_base_bit_shift - 1) // number_base_bit_shift
+    d2 = (by + number_base_bit_shift - 1) // number_base_bit_shift
+    m2 = min(d1, d2) >> 1
+    if m2 == 0:
+        stats.base_multiplications += 1
+        lx = (bx + number_base_bit_shift - 1) // number_base_bit_shift
+        ly = (by + number_base_bit_shift - 1) // number_base_bit_shift
+        stats.base_limb_products += lx * ly
+        return x * y
+
+    stats.splits += 1
+    m2_shift = m2 * number_base_bit_shift
+    m_shift = m2_shift << 1
+    mask = (1 << m2_shift) - 1
+    high1 = x >> m2_shift
+    low1 = x & mask
+    high2 = y >> m2_shift
+    low2 = y & mask
+
+    z0 = _karatsuba_multiply_recursive_stats(low1, low2, cutoff_bits, stats, depth + 1)
+    z1 = _karatsuba_multiply_recursive_stats(
+        low1 + high1, low2 + high2, cutoff_bits, stats, depth + 1
+    )
+    z2 = _karatsuba_multiply_recursive_stats(
+        high1, high2, cutoff_bits, stats, depth + 1
+    )
+
+    return (z2 << m_shift) + ((z1 - z2 - z0) << m2_shift) + z0
+
+
+def karatsuba_multiply_recursive(
+    multiplicand: int,
+    multiplier: int,
+    cutoff_bits: int = DEFAULT_CUTOFF_BITS,
+    stats: KaratsubaStats | None = None,
+) -> int:
+    if multiplicand == 0 or multiplier == 0:
+        return 0
+
+    is_negative = (multiplicand < 0) ^ (multiplier < 0)
+    x = abs(multiplicand)
+    y = abs(multiplier)
+
+    if stats is None:
+        res = _karatsuba_multiply_recursive_fast(x, y, cutoff_bits)
+    else:
+        res = _karatsuba_multiply_recursive_stats(x, y, cutoff_bits, stats)
+
+    return -res if is_negative else res
