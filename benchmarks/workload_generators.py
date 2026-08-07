@@ -1,7 +1,7 @@
 """
 Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
 
-Synthetic workload generators for memoization research (Workloads A through H).
+Synthetic workload generators for memoization research (Workloads A through H + Phase 2 Off-Midpoint Workloads).
 """
 
 import random
@@ -36,10 +36,10 @@ def generate_workload_c_repeated_a_random_b(
 def generate_workload_d_aligned_low_subtree(
     count: int, total_bits: int, fixed_bits: int, seed: int = 42
 ) -> list[tuple[int, int]]:
-    """Workload D: Fixed aligned low subtree (X in low bits of A, Y in low bits of B)."""
+    """Workload D: Midpoint-aligned low subtree (X in low bits of A, Y in low bits of B)."""
     rnd = random.Random(seed)
-    x = rnd.getrandbits(fixed_bits)
-    y = rnd.getrandbits(fixed_bits)
+    x = rnd.getrandbits(fixed_bits) | (1 << (fixed_bits - 1))
+    y = rnd.getrandbits(fixed_bits) | (1 << (fixed_bits - 1))
 
     pairs = []
     rand_bits = total_bits - fixed_bits
@@ -52,55 +52,39 @@ def generate_workload_d_aligned_low_subtree(
     return pairs
 
 
-def generate_workload_e_aligned_high_subtree(
-    count: int, total_bits: int, fixed_bits: int, seed: int = 42
-) -> list[tuple[int, int]]:
-    """Workload E: Fixed aligned high subtree (X in high bits of A, Y in high bits of B)."""
+def generate_workload_off_midpoint_lsb(
+    count: int, total_bits: int, cached_bits: int, seed: int = 42
+) -> tuple[tuple[int, int], list[tuple[int, int]]]:
+    """Generates an off-midpoint cached least-significant block (LSB prefix) and test pairs."""
     rnd = random.Random(seed)
-    x = rnd.getrandbits(fixed_bits)
-    y = rnd.getrandbits(fixed_bits)
+    cached_x = rnd.getrandbits(cached_bits) | (1 << (cached_bits - 1))
+    cached_y = rnd.getrandbits(cached_bits) | (1 << (cached_bits - 1))
 
-    shift = total_bits - fixed_bits
     pairs = []
+    rand_bits = total_bits - cached_bits
+    for _ in range(count):
+        r_a = rnd.getrandbits(rand_bits)
+        r_b = rnd.getrandbits(rand_bits)
+        a = (r_a << cached_bits) | cached_x
+        b = (r_b << cached_bits) | cached_y
+        pairs.append((a, b))
+    return (cached_x, cached_y), pairs
+
+
+def generate_workload_off_midpoint_msb(
+    count: int, total_bits: int, cached_bits: int, seed: int = 42
+) -> tuple[tuple[int, int], list[tuple[int, int]]]:
+    """Generates an off-midpoint cached most-significant block (MSB suffix) and test pairs."""
+    rnd = random.Random(seed)
+    cached_x = rnd.getrandbits(cached_bits) | (1 << (cached_bits - 1))
+    cached_y = rnd.getrandbits(cached_bits) | (1 << (cached_bits - 1))
+
+    pairs = []
+    shift = total_bits - cached_bits
     for _ in range(count):
         r_a = rnd.getrandbits(shift)
         r_b = rnd.getrandbits(shift)
-        a = (x << shift) | r_a
-        b = (y << shift) | r_b
+        a = (cached_x << shift) | r_a
+        b = (cached_y << shift) | r_b
         pairs.append((a, b))
-    return pairs
-
-
-def generate_workload_g_hot_block_pool(
-    count: int, block_bits: int, blocks_per_num: int, pool_size: int = 4, seed: int = 42
-) -> list[tuple[int, int]]:
-    """Workload G: Numbers assembled from a finite hot block pool aligned to limb boundaries."""
-    rnd = random.Random(seed)
-    pool = [rnd.getrandbits(block_bits) for _ in range(pool_size)]
-
-    pairs = []
-    for _ in range(count):
-        a = 0
-        b = 0
-        for i in range(blocks_per_num):
-            blk_a = rnd.choice(pool)
-            blk_b = rnd.choice(pool)
-            a |= blk_a << (i * block_bits)
-            b |= blk_b << (i * block_bits)
-        pairs.append((a, b))
-    return pairs
-
-
-def generate_workload_h_product_chaining(
-    count: int, bit_len: int, seed: int = 42
-) -> list[tuple[int, int]]:
-    """Workload H: Previous products reused as later operands."""
-    rnd = random.Random(seed)
-    pairs = []
-    prev = rnd.getrandbits(bit_len)
-    for _ in range(count):
-        nxt = rnd.getrandbits(bit_len)
-        pairs.append((prev, nxt))
-        # Mask to keep bit length bounded
-        prev = ((prev * nxt) & ((1 << bit_len) - 1)) | 1
-    return pairs
+    return (cached_x, cached_y), pairs

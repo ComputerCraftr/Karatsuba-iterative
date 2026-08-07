@@ -44,6 +44,10 @@ class MemoCache:
         key = canonical_pair(abs(x), abs(y))
         return self._entries.get(key)
 
+    def entries_snapshot(self) -> tuple[tuple[tuple[int, int], MemoEntry], ...]:
+        """Returns a immutable read-only snapshot tuple of (key, MemoEntry) items."""
+        return tuple(self._entries.items())
+
     def get(self, x: int, y: int, is_plan_probe: bool = False) -> MemoEntry | None:
         if is_plan_probe:
             self.plan_probes += 1
