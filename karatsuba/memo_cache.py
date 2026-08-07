@@ -1,7 +1,7 @@
 """
 Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
 
-MemoCache infrastructure for exact fixed-tree memoization.
+MemoCache infrastructure for exact fixed-tree memoization with optional disabled cache mode.
 """
 
 from dataclasses import dataclass
@@ -28,8 +28,9 @@ def canonical_pair(x: int, y: int) -> tuple[int, int]:
 
 
 class MemoCache:
-    def __init__(self, cutoff_bits: int = 16) -> None:
+    def __init__(self, cutoff_bits: int = 16, enabled: bool = True) -> None:
         self.cutoff_bits: int = cutoff_bits
+        self.enabled: bool = enabled
         self._entries: dict[tuple[int, int], MemoEntry] = {}
         self.exec_probes: int = 0
         self.exec_hits: int = 0
@@ -40,15 +41,20 @@ class MemoCache:
         self.total_retained_bytes: int = 0
 
     def peek(self, x: int, y: int) -> MemoEntry | None:
-        """Non-mutating cache inspection for tests/planner without altering metrics or epochs."""
+        if not self.enabled:
+            return None
         key = canonical_pair(abs(x), abs(y))
         return self._entries.get(key)
 
     def entries_snapshot(self) -> tuple[tuple[tuple[int, int], MemoEntry], ...]:
-        """Returns an immutable read-only snapshot tuple of (key, MemoEntry) items."""
+        if not self.enabled:
+            return ()
         return tuple(self._entries.items())
 
     def get(self, x: int, y: int, is_plan_probe: bool = False) -> MemoEntry | None:
+        if not self.enabled:
+            return None
+
         if is_plan_probe:
             self.plan_probes += 1
             key = canonical_pair(abs(x), abs(y))
@@ -73,21 +79,7 @@ class MemoCache:
         return None
 
     def insert(self, x: int, y: int, product: int, recompute_work: int) -> MemoEntry:
-        self.access_epoch += 1
         ax, ay = abs(x), abs(y)
-        key = canonical_pair(ax, ay)
-
-        existing = self._entries.get(key)
-        if existing is not None:
-            assert existing.product == product, (
-                f"Product mismatch for key {key}: {existing.product} vs {product}"
-            )
-            assert existing.recompute_work == recompute_work, (
-                f"Recompute work mismatch for key {key}: {existing.recompute_work} vs {recompute_work}"
-            )
-            existing.last_access_epoch = self.access_epoch
-            return existing
-
         bx, by = ax.bit_length(), ay.bit_length()
         bprod = abs(product).bit_length()
         est_bytes = (bx + 7) // 8 + (by + 7) // 8 + (bprod + 7) // 8 + 64
@@ -102,6 +94,23 @@ class MemoCache:
             last_access_epoch=self.access_epoch,
             estimated_retained_bytes=est_bytes,
         )
+
+        if not self.enabled:
+            return entry
+
+        self.access_epoch += 1
+        key = canonical_pair(ax, ay)
+
+        existing = self._entries.get(key)
+        if existing is not None:
+            assert existing.product == product, (
+                f"Product mismatch for key {key}: {existing.product} vs {product}"
+            )
+            assert existing.recompute_work == recompute_work, (
+                f"Recompute work mismatch for key {key}: {existing.recompute_work} vs {recompute_work}"
+            )
+            existing.last_access_epoch = self.access_epoch
+            return existing
 
         self._entries[key] = entry
         self.total_retained_bytes += est_bytes

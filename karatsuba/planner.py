@@ -23,12 +23,14 @@ class PlanningMode(Enum):
 @dataclass(frozen=True, slots=True)
 class PlannerCacheSynopsis:
     valuable_widths: tuple[int, ...]
+    valuable_width_pairs: tuple[tuple[int, int], ...] = ()
 
     @classmethod
     def build_from_cache(
         cls, cache: MemoCache, max_widths: int = 8
     ) -> "PlannerCacheSynopsis":
         width_work: dict[int, int] = {}
+        pair_work: dict[tuple[int, int], int] = {}
         for _key, entry in cache.entries_snapshot():
             w_x = (
                 (entry.operand_bits_x + number_base_bit_shift - 1)
@@ -41,10 +43,19 @@ class PlannerCacheSynopsis:
             width_work[w_x] = width_work.get(w_x, 0) + entry.recompute_work
             width_work[w_y] = width_work.get(w_y, 0) + entry.recompute_work
 
+            cpair = (w_y, w_x) if w_x > w_y else (w_x, w_y)
+            pair_work[cpair] = pair_work.get(cpair, 0) + entry.recompute_work
+
         sorted_widths = sorted(
             width_work.keys(), key=lambda w: width_work[w], reverse=True
         )
-        return cls(valuable_widths=tuple(sorted_widths[:max_widths]))
+        sorted_pairs = sorted(
+            pair_work.keys(), key=lambda p: pair_work[p], reverse=True
+        )
+        return cls(
+            valuable_widths=tuple(sorted_widths[:max_widths]),
+            valuable_width_pairs=tuple(sorted_pairs[:max_widths]),
+        )
 
 
 def plausible_splits(
