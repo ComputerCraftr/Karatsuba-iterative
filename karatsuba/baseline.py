@@ -1,47 +1,52 @@
 """
 Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
 
-Optimized Iterative and Recursive Karatsuba multiplication algorithm
-with structural research metrics and zero-overhead hot paths.
+Conventional baseline Karatsuba multiplication algorithms and statistics tracking.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 number_base_bit_shift = 16
-number_base = 1 << number_base_bit_shift  # 65536
+number_base = 1 << number_base_bit_shift
 DEFAULT_CUTOFF_BITS = 1024
 
 
-@dataclass
+@dataclass(slots=True)
 class KaratsubaStats:
     eval_nodes: int = 0
-    base_multiplications: int = 0
-    base_limb_products: int = 0  # Weighted leaf work: sum(ceil(bx/16) * ceil(by/16))
     splits: int = 0
+    base_multiplications: int = 0
+    base_limb_products: int = 0
     max_frame_stack_size: int = 0
     max_val_stack_size: int = 0
     max_tree_depth: int = 0
-
-    # Planner metrics (for future dynamic-radix planner)
-    memo_probes: int = 0
-    memo_hits: int = 0
-    memoized_bits_of_work: int = 0
-    weighted_memoized_work_avoided: int = 0
+    # Phase 2.5 Planner Metrics
+    nodes_encountered: int = 0
+    nodes_eligible: int = 0
+    planner_invocations: int = 0
+    planner_bypasses: int = 0
     candidate_plans_evaluated: int = 0
-    selected_split_distribution: list[int] = field(default_factory=list)
-    planner_time_seconds: float = 0.0
+    adaptive_plans_selected: int = 0
+    adaptive_plans_rejected: int = 0
+    planner_time_ns: float = 0.0
 
-    def pruned_work_fraction(self, baseline_work: int) -> float:
-        if baseline_work == 0:
+    def pruned_work_fraction(self, cold_work: int) -> float:
+        if cold_work <= 0:
             return 0.0
-        return (baseline_work - self.base_limb_products) / baseline_work
+        work_saved = cold_work - self.base_limb_products
+        return max(0.0, work_saved / cold_work)
+
+    def planner_efficiency(self, net_work_saved: float) -> float:
+        if self.planner_invocations <= 0:
+            return 0.0
+        return net_work_saved / self.planner_invocations
 
 
 def integer_digits_base_n(number: int) -> int:
     bits = number.bit_length()
-    if bits == 0:
-        return 0
-    return (bits + number_base_bit_shift - 1) // number_base_bit_shift
+    return (
+        (bits + number_base_bit_shift - 1) // number_base_bit_shift if bits > 0 else 0
+    )
 
 
 def schoolbook_multiply(multiplicand: int, multiplier: int) -> int:
@@ -52,68 +57,53 @@ def schoolbook_multiply(multiplicand: int, multiplier: int) -> int:
     x = abs(multiplicand)
     y = abs(multiplier)
 
-    mask = (1 << number_base_bit_shift) - 1
-    limbs_x: list[int] = []
-    while x > 0:
-        limbs_x.append(x & mask)
-        x >>= number_base_bit_shift
+    d1 = integer_digits_base_n(x)
+    d2 = integer_digits_base_n(y)
 
-    limbs_y: list[int] = []
-    while y > 0:
-        limbs_y.append(y & mask)
-        y >>= number_base_bit_shift
+    limbs_x = [
+        (x >> (i * number_base_bit_shift)) & (number_base - 1) for i in range(d1)
+    ]
+    limbs_y = [
+        (y >> (j * number_base_bit_shift)) & (number_base - 1) for j in range(d2)
+    ]
 
-    res = 0
-    for i, xi in enumerate(limbs_x):
-        for j, yj in enumerate(limbs_y):
-            res += (xi * yj) << ((i + j) * number_base_bit_shift)
+    result_limbs = [0] * (d1 + d2)
+    for i in range(d1):
+        for j in range(d2):
+            result_limbs[i + j] += limbs_x[i] * limbs_y[j]
 
-    return -res if is_negative else res
+    carry = 0
+    for k in range(len(result_limbs)):
+        total = result_limbs[k] + carry
+        result_limbs[k] = total & (number_base - 1)
+        carry = total >> number_base_bit_shift
+
+    result = 0
+    for k in reversed(range(len(result_limbs))):
+        result = (result << number_base_bit_shift) | result_limbs[k]
+
+    return -result if is_negative else result
 
 
 def karatsuba_split_inputs(
-    multiplicand: int, multiplier: int
-) -> tuple[int, int, int, int, int, int]:
-    d1 = (
-        multiplicand.bit_length() + number_base_bit_shift - 1
-    ) // number_base_bit_shift
-    d2 = (multiplier.bit_length() + number_base_bit_shift - 1) // number_base_bit_shift
-    m2 = min(d1, d2) >> 1
-    if m2 == 0:
-        m2 = 1
-
-    m2_shift = m2 * number_base_bit_shift
-    m_shift = m2_shift << 1
-
-    mask = (1 << m2_shift) - 1
-    high1 = multiplicand >> m2_shift
-    low1 = multiplicand & mask
-    high2 = multiplier >> m2_shift
-    low2 = multiplier & mask
-
-    return (m_shift, m2_shift, high1, low1, high2, low2)
+    number1: int, number2: int, shift_amount: int
+) -> tuple[int, int, int, int]:
+    mask = (1 << shift_amount) - 1
+    high1 = number1 >> shift_amount
+    low1 = number1 & mask
+    high2 = number2 >> shift_amount
+    low2 = number2 & mask
+    return high1, low1, high2, low2
 
 
 def karatsuba_split_inputs_shift_subtract(
-    multiplicand: int, multiplier: int
-) -> tuple[int, int, int, int, int, int]:
-    d1 = (
-        multiplicand.bit_length() + number_base_bit_shift - 1
-    ) // number_base_bit_shift
-    d2 = (multiplier.bit_length() + number_base_bit_shift - 1) // number_base_bit_shift
-    m2 = min(d1, d2) >> 1
-    if m2 == 0:
-        m2 = 1
-
-    m2_shift = m2 * number_base_bit_shift
-    m_shift = m2_shift << 1
-
-    high1 = multiplicand >> m2_shift
-    high2 = multiplier >> m2_shift
-    low1 = multiplicand - (high1 << m2_shift)
-    low2 = multiplier - (high2 << m2_shift)
-
-    return (m_shift, m2_shift, high1, low1, high2, low2)
+    number1: int, number2: int, shift_amount: int
+) -> tuple[int, int, int, int]:
+    high1 = number1 >> shift_amount
+    low1 = number1 - (high1 << shift_amount)
+    high2 = number2 >> shift_amount
+    low2 = number2 - (high2 << shift_amount)
+    return high1, low1, high2, low2
 
 
 def _karatsuba_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:
@@ -128,10 +118,10 @@ def _karatsuba_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:
 
     d1 = (bx + number_base_bit_shift - 1) // number_base_bit_shift
     d2 = (by + number_base_bit_shift - 1) // number_base_bit_shift
-    if (min(d1, d2)) >> 1 == 0:
+    if min(d1, d2) >> 1 == 0:
         return x * y
 
-    stack: list[tuple[int, int, int]] = [(1, x, y)]
+    stack: list[tuple[int, int, int] | tuple[int, int, int, int]] = [(1, x, y)]
     val_stack: list[int] = []
 
     while stack:
@@ -161,7 +151,7 @@ def _karatsuba_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:
                     high2 = cy >> m2_shift
                     low2 = cy & mask
 
-                    stack.append((0, m_shift, m2_shift))
+                    stack.append((0, m_shift, m2_shift, 0))
                     stack.append((1, high1, high2))
                     stack.append((1, low1 + high1, low2 + high2))
                     stack.append((1, low1, low2))
@@ -223,7 +213,7 @@ def _karatsuba_multiply_iterative_stats(
                     high2 = cy >> m2_shift
                     low2 = cy & mask
 
-                    stack.append((0, m_shift, m2_shift, 0))
+                    stack.append((0, m_shift, m2_shift, depth))
                     stack.append((1, high1, high2, depth + 1))
                     stack.append((1, low1 + high1, low2 + high2, depth + 1))
                     stack.append((1, low1, low2, depth + 1))
@@ -251,11 +241,11 @@ def karatsuba_multiply_iterative(
     y = abs(multiplier)
 
     if stats is None:
-        res = _karatsuba_multiply_iterative_fast(x, y, cutoff_bits)
+        result = _karatsuba_multiply_iterative_fast(x, y, cutoff_bits)
     else:
-        res = _karatsuba_multiply_iterative_stats(x, y, cutoff_bits, stats)
+        result = _karatsuba_multiply_iterative_stats(x, y, cutoff_bits, stats)
 
-    return -res if is_negative else res
+    return -result if is_negative else result
 
 
 def _karatsuba_multiply_recursive_fast(x: int, y: int, cutoff_bits: int) -> int:
@@ -352,8 +342,8 @@ def karatsuba_multiply_recursive(
     y = abs(multiplier)
 
     if stats is None:
-        res = _karatsuba_multiply_recursive_fast(x, y, cutoff_bits)
+        result = _karatsuba_multiply_recursive_fast(x, y, cutoff_bits)
     else:
-        res = _karatsuba_multiply_recursive_stats(x, y, cutoff_bits, stats)
+        result = _karatsuba_multiply_recursive_stats(x, y, cutoff_bits, stats)
 
-    return -res if is_negative else res
+    return -result if is_negative else result

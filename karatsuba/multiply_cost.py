@@ -4,8 +4,8 @@ Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
 Cost models and cold work calculation functions for variable-split Karatsuba planning.
 """
 
-from karatsuba import number_base_bit_shift
-from memo_cache import MemoCache
+from karatsuba.baseline import number_base_bit_shift
+from karatsuba.memo_cache import MemoCache
 
 
 def estimate_cold_work_from_bits(

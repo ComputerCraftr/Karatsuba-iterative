@@ -7,30 +7,33 @@ import karatsuba
 
 
 @pytest.fixture(scope="module")
-def split_data() -> list[tuple[int, int]]:
+def split_data() -> list[tuple[int, int, int]]:
     random.seed(42)
-    pairs = []
+    items = []
     for bit_len in [128, 512, 2048, 8192]:
+        shift = (bit_len // 2 // 16) * 16
         for _ in range(50):
-            pairs.append((random.getrandbits(bit_len), random.getrandbits(bit_len)))
-    return pairs
+            items.append(
+                (random.getrandbits(bit_len), random.getrandbits(bit_len), shift)
+            )
+    return items
 
 
 def test_benchmark_split_masking(
-    benchmark: Any, split_data: list[tuple[int, int]]
+    benchmark: Any, split_data: list[tuple[int, int, int]]
 ) -> None:
     def run_masking() -> None:
-        for a, b in split_data:
-            karatsuba.karatsuba_split_inputs(a, b)
+        for a, b, shift in split_data:
+            karatsuba.karatsuba_split_inputs(a, b, shift)
 
     benchmark(run_masking)
 
 
 def test_benchmark_split_shift_subtract(
-    benchmark: Any, split_data: list[tuple[int, int]]
+    benchmark: Any, split_data: list[tuple[int, int, int]]
 ) -> None:
     def run_shift_subtract() -> None:
-        for a, b in split_data:
-            karatsuba.karatsuba_split_inputs_shift_subtract(a, b)
+        for a, b, shift in split_data:
+            karatsuba.karatsuba_split_inputs_shift_subtract(a, b, shift)
 
     benchmark(run_shift_subtract)

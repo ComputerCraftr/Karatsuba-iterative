@@ -45,7 +45,7 @@ class MemoCache:
         return self._entries.get(key)
 
     def entries_snapshot(self) -> tuple[tuple[tuple[int, int], MemoEntry], ...]:
-        """Returns a immutable read-only snapshot tuple of (key, MemoEntry) items."""
+        """Returns an immutable read-only snapshot tuple of (key, MemoEntry) items."""
         return tuple(self._entries.items())
 
     def get(self, x: int, y: int, is_plan_probe: bool = False) -> MemoEntry | None:

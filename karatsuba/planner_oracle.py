@@ -4,9 +4,9 @@ Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
 StaticCacheExhaustiveOracle for exact optimal split search on frozen cache snapshots.
 """
 
-from karatsuba import number_base_bit_shift
-from memo_cache import MemoCache, canonical_pair
-from multiply_cost import estimate_cold_work_from_bits
+from karatsuba.baseline import number_base_bit_shift
+from karatsuba.memo_cache import MemoCache, canonical_pair
+from karatsuba.multiply_cost import estimate_cold_work_from_bits
 
 MAX_ORACLE_LIMBS = (
     8  # Restrict exhaustive oracle to small inputs (<= 128 bits) to prevent OOM
@@ -29,7 +29,6 @@ class StaticCacheExhaustiveOracle:
         if key in self._memo:
             return self._memo[key]
 
-        # Check pre-existing static cache hit
         if self.cache.peek(key[0], key[1]) is not None:
             self._memo[key] = 0.0
             return 0.0
@@ -57,7 +56,6 @@ class StaticCacheExhaustiveOracle:
 
         best_cost = float("inf")
 
-        # Enumerate all legal 16-bit splits
         for limb_k in range(1, d_min):
             m_shift = limb_k * number_base_bit_shift
             mask = (1 << m_shift) - 1

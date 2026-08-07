@@ -2,11 +2,20 @@
 Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
 
 Adaptive Variable-Split Karatsuba multiplication implementations (Iterative and Recursive).
+Supports PlanningMode.FULL and PlanningMode.SPARSE modes.
 """
 
-from karatsuba import KaratsubaStats, number_base_bit_shift
-from memo_cache import MemoCache
-from planner import OneLevelPlanner, PlannerCacheSynopsis
+import time
+
+from karatsuba.baseline import KaratsubaStats, number_base_bit_shift
+from karatsuba.memo_cache import MemoCache
+from karatsuba.planner import (
+    PLANNER_MIN_BITS,
+    OneLevelPlanner,
+    PlannerCacheSynopsis,
+    PlanningMode,
+    plausible_splits,
+)
 
 
 def _adaptive_karatsuba_multiply_iterative_fast(
@@ -15,6 +24,7 @@ def _adaptive_karatsuba_multiply_iterative_fast(
     cache: MemoCache,
     planner: OneLevelPlanner | None,
     synopsis: PlannerCacheSynopsis | None,
+    mode: PlanningMode,
 ) -> tuple[int, int]:
     cutoff_bits = cache.cutoff_bits
     p = planner if planner is not None else OneLevelPlanner()
@@ -44,9 +54,10 @@ def _adaptive_karatsuba_multiply_iterative_fast(
                     cache.insert(cx, cy, cprod, ccw)
                     val_stack.append((cprod, ccw))
                 else:
-                    plan = p.plan(cx, cy, cache, synopsis)
-                    m2_shift = plan.split_bits
-                    if m2_shift == 0:
+                    cd1 = (cbx + number_base_bit_shift - 1) // number_base_bit_shift
+                    cd2 = (cby + number_base_bit_shift - 1) // number_base_bit_shift
+                    m2_mid = min(cd1, cd2) >> 1
+                    if m2_mid == 0:
                         clx = (cbx + number_base_bit_shift - 1) // number_base_bit_shift
                         cly = (cby + number_base_bit_shift - 1) // number_base_bit_shift
                         cprod = cx * cy
@@ -54,12 +65,28 @@ def _adaptive_karatsuba_multiply_iterative_fast(
                         cache.insert(cx, cy, cprod, ccw)
                         val_stack.append((cprod, ccw))
                     else:
+                        min_b = min(cbx, cby)
+                        should_plan = False
+                        if mode == PlanningMode.FULL:
+                            should_plan = True
+                        elif (
+                            mode == PlanningMode.SPARSE
+                            and min_b >= PLANNER_MIN_BITS
+                            and synopsis is not None
+                        ):
+                            hits = plausible_splits(cx, cy, cache, synopsis)
+                            should_plan = len(hits) > 0
+
+                        if should_plan:
+                            plan = p.plan(cx, cy, cache, synopsis)
+                            m2_shift = plan.split_bits
+                        else:
+                            m2_shift = m2_mid * number_base_bit_shift
+
                         m_shift = m2_shift << 1
                         mask = (1 << m2_shift) - 1
-                        high1 = cx >> m2_shift
-                        low1 = cx & mask
-                        high2 = cy >> m2_shift
-                        low2 = cy & mask
+                        high1, low1 = cx >> m2_shift, cx & mask
+                        high2, low2 = cy >> m2_shift, cy & mask
 
                         stack.append((0, m_shift, m2_shift, cx, cy))
                         stack.append((1, high1, high2))
@@ -86,6 +113,7 @@ def _adaptive_karatsuba_multiply_iterative_stats(
     stats: KaratsubaStats,
     planner: OneLevelPlanner | None,
     synopsis: PlannerCacheSynopsis | None,
+    mode: PlanningMode,
 ) -> tuple[int, int]:
     cutoff_bits = cache.cutoff_bits
     p = planner if planner is not None else OneLevelPlanner()
@@ -125,9 +153,10 @@ def _adaptive_karatsuba_multiply_iterative_stats(
                     cache.insert(cx, cy, cprod, ccw)
                     val_stack.append((cprod, ccw))
                 else:
-                    plan = p.plan(cx, cy, cache, synopsis)
-                    m2_shift = plan.split_bits
-                    if m2_shift == 0:
+                    cd1 = (cbx + number_base_bit_shift - 1) // number_base_bit_shift
+                    cd2 = (cby + number_base_bit_shift - 1) // number_base_bit_shift
+                    m2_mid = min(cd1, cd2) >> 1
+                    if m2_mid == 0:
                         stats.base_multiplications += 1
                         clx = (cbx + number_base_bit_shift - 1) // number_base_bit_shift
                         cly = (cby + number_base_bit_shift - 1) // number_base_bit_shift
@@ -137,6 +166,44 @@ def _adaptive_karatsuba_multiply_iterative_stats(
                         cache.insert(cx, cy, cprod, ccw)
                         val_stack.append((cprod, ccw))
                     else:
+                        # Non-base exact-cache-miss node
+                        stats.nodes_encountered += 1
+                        min_b = min(cbx, cby)
+
+                        if mode == PlanningMode.FULL:
+                            stats.nodes_eligible += 1
+                            should_plan = True
+                        else:
+                            is_eligible = (
+                                min_b >= PLANNER_MIN_BITS
+                                and synopsis is not None
+                                and len(synopsis.valuable_widths) > 0
+                            )
+                            if is_eligible:
+                                stats.nodes_eligible += 1
+                            hits = (
+                                plausible_splits(cx, cy, cache, synopsis)
+                                if (is_eligible and synopsis is not None)
+                                else []
+                            )
+                            should_plan = len(hits) > 0
+
+                        if should_plan:
+                            stats.planner_invocations += 1
+                            t0 = time.perf_counter_ns()
+                            plan = p.plan(cx, cy, cache, synopsis)
+                            t1 = time.perf_counter_ns()
+                            stats.planner_time_ns += float(t1 - t0)
+
+                            if plan.is_adaptive:
+                                stats.adaptive_plans_selected += 1
+                            else:
+                                stats.adaptive_plans_rejected += 1
+                            m2_shift = plan.split_bits
+                        else:
+                            stats.planner_bypasses += 1
+                            m2_shift = m2_mid * number_base_bit_shift
+
                         stats.splits += 1
                         m_shift = m2_shift << 1
                         mask = (1 << m2_shift) - 1
@@ -170,6 +237,7 @@ def adaptive_karatsuba_multiply_iterative(
     stats: KaratsubaStats | None = None,
     planner: OneLevelPlanner | None = None,
     synopsis: PlannerCacheSynopsis | None = None,
+    mode: PlanningMode = PlanningMode.SPARSE,
 ) -> int:
     if multiplicand == 0 or multiplier == 0:
         return 0
@@ -180,11 +248,11 @@ def adaptive_karatsuba_multiply_iterative(
 
     if stats is None:
         prod, _cw = _adaptive_karatsuba_multiply_iterative_fast(
-            x, y, cache, planner, synopsis
+            x, y, cache, planner, synopsis, mode
         )
     else:
         prod, _cw = _adaptive_karatsuba_multiply_iterative_stats(
-            x, y, cache, stats, planner, synopsis
+            x, y, cache, stats, planner, synopsis, mode
         )
 
     return -prod if is_negative else prod
@@ -197,6 +265,7 @@ def adaptive_karatsuba_multiply_recursive(
     stats: KaratsubaStats | None = None,
     planner: OneLevelPlanner | None = None,
     synopsis: PlannerCacheSynopsis | None = None,
+    mode: PlanningMode = PlanningMode.SPARSE,
 ) -> int:
     if multiplicand == 0 or multiplier == 0:
         return 0
@@ -235,9 +304,10 @@ def adaptive_karatsuba_multiply_recursive(
             cache.insert(cx, cy, cprod, ccw)
             return (cprod, ccw)
 
-        plan = p.plan(cx, cy, cache, synopsis)
-        m2_shift = plan.split_bits
-        if m2_shift == 0:
+        cd1 = (cbx + number_base_bit_shift - 1) // number_base_bit_shift
+        cd2 = (cby + number_base_bit_shift - 1) // number_base_bit_shift
+        m2_mid = min(cd1, cd2) >> 1
+        if m2_mid == 0:
             if stats is not None:
                 stats.base_multiplications += 1
             clx = (cbx + number_base_bit_shift - 1) // number_base_bit_shift
@@ -248,6 +318,49 @@ def adaptive_karatsuba_multiply_recursive(
             cprod = cx * cy
             cache.insert(cx, cy, cprod, ccw)
             return (cprod, ccw)
+
+        # Non-base exact-cache-miss node
+        if stats is not None:
+            stats.nodes_encountered += 1
+
+        min_b = min(cbx, cby)
+        if mode == PlanningMode.FULL:
+            if stats is not None:
+                stats.nodes_eligible += 1
+            should_plan = True
+        else:
+            is_eligible = (
+                min_b >= PLANNER_MIN_BITS
+                and synopsis is not None
+                and len(synopsis.valuable_widths) > 0
+            )
+            if stats is not None and is_eligible:
+                stats.nodes_eligible += 1
+            hits = (
+                plausible_splits(cx, cy, cache, synopsis)
+                if (is_eligible and synopsis is not None)
+                else []
+            )
+            should_plan = len(hits) > 0
+
+        if should_plan:
+            if stats is not None:
+                stats.planner_invocations += 1
+                t0 = time.perf_counter_ns()
+                plan = p.plan(cx, cy, cache, synopsis)
+                t1 = time.perf_counter_ns()
+                stats.planner_time_ns += float(t1 - t0)
+                if plan.is_adaptive:
+                    stats.adaptive_plans_selected += 1
+                else:
+                    stats.adaptive_plans_rejected += 1
+            else:
+                plan = p.plan(cx, cy, cache, synopsis)
+            m2_shift = plan.split_bits
+        else:
+            if stats is not None:
+                stats.planner_bypasses += 1
+            m2_shift = m2_mid * number_base_bit_shift
 
         if stats is not None:
             stats.splits += 1

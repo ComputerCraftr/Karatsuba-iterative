@@ -1,15 +1,23 @@
 """
 Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
 
-OneLevelPlanner and PlannerCacheSynopsis for cache-guided variable-split Karatsuba planning.
+OneLevelPlanner, PlannerCacheSynopsis, and PlanningMode for cache-guided Karatsuba planning.
 """
 
 from dataclasses import dataclass
+from enum import Enum
 
-from karatsuba import number_base_bit_shift
-from karatsuba_plan import KaratsubaPlan
-from memo_cache import MemoCache, canonical_pair
-from multiply_cost import estimate_cold_work_from_bits
+from karatsuba.baseline import number_base_bit_shift
+from karatsuba.karatsuba_plan import KaratsubaPlan
+from karatsuba.memo_cache import MemoCache, canonical_pair
+from karatsuba.multiply_cost import estimate_cold_work_from_bits
+
+PLANNER_MIN_BITS = 256
+
+
+class PlanningMode(Enum):
+    FULL = "full"
+    SPARSE = "sparse"
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +47,37 @@ class PlannerCacheSynopsis:
         return cls(valuable_widths=tuple(sorted_widths[:max_widths]))
 
 
+def plausible_splits(
+    x: int, y: int, cache: MemoCache, synopsis: PlannerCacheSynopsis
+) -> list[int]:
+    """Probes direct LSB and MSB exposure candidates using cache.peek() and returns positions yielding hits."""
+    bx, by = x.bit_length(), y.bit_length()
+    d1 = (bx + number_base_bit_shift - 1) // number_base_bit_shift
+    d2 = (by + number_base_bit_shift - 1) // number_base_bit_shift
+    d_min = min(d1, d2)
+    span_bits = d_min * number_base_bit_shift
+
+    plausible: set[int] = set()
+    for w in synopsis.valuable_widths:
+        # LSB candidate m = w
+        if number_base_bit_shift <= w <= span_bits - number_base_bit_shift:
+            mask_lsb = (1 << w) - 1
+            low1 = x & mask_lsb
+            low2 = y & mask_lsb
+            if cache.peek(low1, low2) is not None:
+                plausible.add(w)
+
+        # MSB candidate m = span_bits - w
+        m_msb = span_bits - w
+        if number_base_bit_shift <= m_msb <= span_bits - number_base_bit_shift:
+            high1 = x >> m_msb
+            high2 = y >> m_msb
+            if cache.peek(high1, high2) is not None:
+                plausible.add(m_msb)
+
+    return sorted(plausible)
+
+
 class OneLevelPlanner:
     def plan(
         self,
@@ -55,7 +94,6 @@ class OneLevelPlanner:
         m2_mid = d_min >> 1
         m_baseline = m2_mid * number_base_bit_shift
 
-        # If base case or cannot split
         if (
             bx <= cutoff
             or by <= cutoff
@@ -71,16 +109,13 @@ class OneLevelPlanner:
                 is_adaptive=False,
             )
 
-        # Generate candidate 16-bit aligned splits relative to smaller operand
         candidates: set[int] = {m_baseline}
         span_bits = d_min * number_base_bit_shift
 
-        # Add fractional candidates of d_min
         for frac in (1 / 3, 3 / 8, 2 / 5, 5 / 12):
             limb_k = max(1, min(d_min - 1, int(d_min * frac)))
             candidates.add(limb_k * number_base_bit_shift)
 
-        # Add synopsis widths and complement widths for MSB/LSB exposure
         if synopsis is not None:
             for w in synopsis.valuable_widths:
                 for candidate in (w, span_bits - w):
@@ -91,10 +126,8 @@ class OneLevelPlanner:
                     ):
                         candidates.add(candidate)
 
-        midpoint_plan: KaratsubaPlan | None = None
         scored_plans: list[tuple[float, float, float, int, int, KaratsubaPlan]] = []
 
-        # First score midpoint plan as baseline
         mask_mid = (1 << m_baseline) - 1
         high1_mid, low1_mid = x >> m_baseline, x & mask_mid
         high2_mid, low2_mid = y >> m_baseline, y & mask_mid
@@ -162,7 +195,6 @@ class OneLevelPlanner:
                         sub[0].bit_length(), sub[1].bit_length(), cutoff
                     )
 
-            # Phase 2 policy: adaptive split MUST expose cache hits (predicted_avoided > 0)
             if predicted_avoided <= 0.0:
                 continue
 

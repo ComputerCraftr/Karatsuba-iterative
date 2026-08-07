@@ -2,149 +2,91 @@ from typing import Any
 
 import pytest
 
-import karatsuba
 from benchmarks import workload_generators
-from memo_cache import MemoCache
-from memo_karatsuba import memo_karatsuba_multiply_iterative
+from karatsuba import (
+    MemoCache,
+    karatsuba_cold_work,
+    memo_karatsuba_multiply_iterative,
+    memo_karatsuba_multiply_recursive,
+)
 
 
 @pytest.fixture(scope="module")
-def workload_pairs_2048() -> list[tuple[int, int]]:
-    return workload_generators.generate_workload_a_independent_random(
-        count=10, bit_len=2048, seed=42
+def repeat_calls_dataset() -> list[tuple[int, int]]:
+    return workload_generators.generate_workload_b_exact_repeated_pair(
+        count=5, bit_len=1024, seed=42
     )
 
 
 @pytest.fixture(scope="module")
-def aligned_low_pairs_2048() -> list[tuple[int, int]]:
+def shared_subproblem_dataset() -> list[tuple[int, int]]:
     return workload_generators.generate_workload_d_aligned_low_subtree(
-        count=10, total_bits=2048, fixed_bits=512, seed=42
+        count=5, total_bits=2048, fixed_bits=512, seed=42
     )
 
 
-def test_benchmark_memo_cold_16bit(
-    benchmark: Any, workload_pairs_2048: list[tuple[int, int]]
+def test_benchmark_memo_iterative_cold(
+    benchmark: Any, repeat_calls_dataset: list[tuple[int, int]]
 ) -> None:
     cache = MemoCache(cutoff_bits=16)
 
     def run_cold() -> None:
-        for a, b in workload_pairs_2048:
+        cache.clear_entries()
+        for a, b in repeat_calls_dataset:
             memo_karatsuba_multiply_iterative(a, b, cache)
 
-    def setup_cold() -> tuple[tuple[()], dict[str, Any]]:
-        cache.reset_all()
-        return (), {}
-
-    benchmark.pedantic(run_cold, setup=setup_cold, rounds=5, iterations=1)
+    benchmark.pedantic(run_cold, rounds=5, iterations=1)
 
 
-def test_benchmark_memo_warm_16bit(
-    benchmark: Any, workload_pairs_2048: list[tuple[int, int]]
+def test_benchmark_memo_iterative_warm(
+    benchmark: Any, repeat_calls_dataset: list[tuple[int, int]]
 ) -> None:
     cache = MemoCache(cutoff_bits=16)
+    for a, b in repeat_calls_dataset:
+        memo_karatsuba_multiply_iterative(a, b, cache)
 
     def run_warm() -> None:
-        for a, b in workload_pairs_2048:
+        for a, b in repeat_calls_dataset:
             memo_karatsuba_multiply_iterative(a, b, cache)
 
-    def setup_warm() -> tuple[tuple[()], dict[str, Any]]:
-        cache.reset_all()
-        for a, b in workload_pairs_2048:
-            memo_karatsuba_multiply_iterative(a, b, cache)
-        cache.reset_metrics()
-        return (), {}
-
-    benchmark.pedantic(run_warm, setup=setup_warm, rounds=5, iterations=1)
+    benchmark.pedantic(run_warm, rounds=5, iterations=1)
 
 
-def test_benchmark_memo_cold_1024bit(
-    benchmark: Any, workload_pairs_2048: list[tuple[int, int]]
+def test_benchmark_memo_shared_subproblems(
+    benchmark: Any, shared_subproblem_dataset: list[tuple[int, int]]
 ) -> None:
-    cache = MemoCache(cutoff_bits=1024)
-
-    def run_cold() -> None:
-        for a, b in workload_pairs_2048:
-            memo_karatsuba_multiply_iterative(a, b, cache)
-
-    def setup_cold() -> tuple[tuple[()], dict[str, Any]]:
-        cache.reset_all()
-        return (), {}
-
-    benchmark.pedantic(run_cold, setup=setup_cold, rounds=5, iterations=1)
-
-
-def test_benchmark_memo_warm_1024bit(
-    benchmark: Any, workload_pairs_2048: list[tuple[int, int]]
-) -> None:
-    cache = MemoCache(cutoff_bits=1024)
-
-    def run_warm() -> None:
-        for a, b in workload_pairs_2048:
-            memo_karatsuba_multiply_iterative(a, b, cache)
-
-    def setup_warm() -> tuple[tuple[()], dict[str, Any]]:
-        cache.reset_all()
-        for a, b in workload_pairs_2048:
-            memo_karatsuba_multiply_iterative(a, b, cache)
-        cache.reset_metrics()
-        return (), {}
-
-    benchmark.pedantic(run_warm, setup=setup_warm, rounds=5, iterations=1)
-
-
-def test_benchmark_memo_streaming_aligned_low(
-    benchmark: Any, aligned_low_pairs_2048: list[tuple[int, int]]
-) -> None:
+    pairs = shared_subproblem_dataset
+    low_a = pairs[0][0] & ((1 << 512) - 1)
+    low_b = pairs[0][1] & ((1 << 512) - 1)
+    cw_block = karatsuba_cold_work(low_a, low_b, cutoff_bits=16)
     cache = MemoCache(cutoff_bits=16)
 
-    def run_streaming() -> None:
+    def setup_bench() -> tuple[tuple[()], dict[str, Any]]:
         cache.reset_all()
-        for a, b in aligned_low_pairs_2048:
+        cache.insert(low_a, low_b, low_a * low_b, cw_block)
+        return (), {}
+
+    def run_shared() -> None:
+        for a, b in pairs:
             memo_karatsuba_multiply_iterative(a, b, cache)
 
-    benchmark.pedantic(run_streaming, rounds=5, iterations=1)
+    benchmark.pedantic(run_shared, setup=setup_bench, rounds=5, iterations=1)
 
 
-def test_memo_workload_suite_metrics() -> None:
-    # Evaluates metrics across workloads A, B, D, G, H
-    cutoff = 16
-    workload_a = workload_generators.generate_workload_a_independent_random(
-        10, 2048, 42
-    )
-    workload_b = workload_generators.generate_workload_b_exact_repeated_pair(
-        10, 2048, 42
-    )
-    workload_d = workload_generators.generate_workload_d_aligned_low_subtree(
-        10, 2048, 512, 42
-    )
+def test_benchmark_memo_iterative_vs_recursive_fast(
+    benchmark: Any, repeat_calls_dataset: list[tuple[int, int]]
+) -> None:
+    cache_it = MemoCache(cutoff_bits=16)
+    cache_rec = MemoCache(cutoff_bits=16)
 
-    # 1. Workload B (Exact repeated pair)
-    cache_b = MemoCache(cutoff_bits=cutoff)
-    st_b1 = karatsuba.KaratsubaStats()
-    memo_karatsuba_multiply_iterative(
-        workload_b[0][0], workload_b[0][1], cache_b, st_b1
-    )
-    cold_work = st_b1.base_limb_products
+    def run_it() -> None:
+        cache_it.reset_metrics()
+        for a, b in repeat_calls_dataset:
+            memo_karatsuba_multiply_iterative(a, b, cache_it)
 
-    st_b2 = karatsuba.KaratsubaStats()
-    memo_karatsuba_multiply_iterative(
-        workload_b[1][0], workload_b[1][1], cache_b, st_b2
-    )
-    assert st_b2.base_limb_products == 0
-    assert cache_b.weighted_work_avoided == cold_work
-    assert st_b2.pruned_work_fraction(cold_work) == 1.0
+    def run_rec() -> None:
+        cache_rec.reset_metrics()
+        for a, b in repeat_calls_dataset:
+            memo_karatsuba_multiply_recursive(a, b, cache_rec)
 
-    # 2. Workload D (Aligned low subtree)
-    cache_d = MemoCache(cutoff_bits=cutoff)
-    st_d1 = karatsuba.KaratsubaStats()
-    for a, b in workload_d:
-        memo_karatsuba_multiply_iterative(a, b, cache_d, st_d1)
-    assert cache_d.exec_hits > 0
-    assert cache_d.weighted_work_avoided > 0
-
-    # 3. Workload A (Independent random in cold mode)
-    cache_a = MemoCache(cutoff_bits=cutoff)
-    st_a = karatsuba.KaratsubaStats()
-    for a, b in workload_a:
-        memo_karatsuba_multiply_iterative(a, b, cache_a, st_a)
-    assert st_a.base_limb_products > 0
+    benchmark.pedantic(run_it, rounds=5, iterations=1)

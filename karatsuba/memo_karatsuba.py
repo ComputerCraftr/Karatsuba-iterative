@@ -5,8 +5,8 @@ Memoized Iterative and Recursive Karatsuba multiplication implementations
 using MemoCache for exact fixed-tree memoization.
 """
 
-from karatsuba import KaratsubaStats, number_base_bit_shift
-from memo_cache import MemoCache
+from karatsuba.baseline import KaratsubaStats, number_base_bit_shift
+from karatsuba.memo_cache import MemoCache
 
 
 def _memo_karatsuba_multiply_iterative_fast(
