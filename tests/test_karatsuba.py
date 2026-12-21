@@ -79,12 +79,8 @@ def test_stats_parity_invariant() -> None:
         iter_stats = karatsuba.KaratsubaStats()
         rec_stats = karatsuba.KaratsubaStats()
 
-        ri = karatsuba.karatsuba_multiply_iterative(
-            a, b, cutoff_bits=cutoff, stats=iter_stats
-        )
-        rr = karatsuba.karatsuba_multiply_recursive(
-            a, b, cutoff_bits=cutoff, stats=rec_stats
-        )
+        ri = karatsuba.karatsuba_multiply_iterative(a, b, cutoff_bits=cutoff, stats=iter_stats)
+        rr = karatsuba.karatsuba_multiply_recursive(a, b, cutoff_bits=cutoff, stats=rec_stats)
 
         assert ri == rr == a * b
         assert iter_stats.eval_nodes == rec_stats.eval_nodes

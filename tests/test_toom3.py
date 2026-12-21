@@ -55,9 +55,7 @@ def test_toom3_signed_cancellation_evaluation() -> None:
 
 def test_toom3_eligibility_and_k2_fallback() -> None:
     assert is_toom3_eligible(d_max=6, d_min=6) is True  # 6 limbs: m_limbs = 2
-    assert (
-        is_toom3_eligible(d_max=3, d_min=1) is False
-    )  # Ineligible: d_min=1 -> m_max = 0 < 1
+    assert is_toom3_eligible(d_max=3, d_min=1) is False  # Ineligible: d_min=1 -> m_max = 0 < 1
 
     # 4096 x 128 bits: d_max = 256, d_min = 8 -> m_min = 86 > m_max = 3 (Ineligible for 3 chunks)
     a = random.getrandbits(4096)

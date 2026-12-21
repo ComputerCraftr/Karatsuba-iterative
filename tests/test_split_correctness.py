@@ -14,7 +14,6 @@ def test_split_correctness() -> None:
 
         res_mask = karatsuba.karatsuba_split_inputs(a, b, m2_shift)
 
-
         high1, low1, high2, low2 = res_mask
         # Reconstruct inputs
         assert (high1 << m2_shift) + low1 == a

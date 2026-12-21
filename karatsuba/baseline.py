@@ -12,6 +12,8 @@ DEFAULT_CUTOFF_BITS = 1024
 
 @dataclass(slots=True)
 class KaratsubaStats:
+    """Track multiplication and planner activity."""
+
     eval_nodes: int = 0
     splits: int = 0
     base_multiplications: int = 0
@@ -30,27 +32,29 @@ class KaratsubaStats:
     planner_time_ns: float = 0.0
 
     def pruned_work_fraction(self, cold_work: int) -> float:
+        """Return the fraction of baseline work avoided."""
         if cold_work <= 0:
             return 0.0
         work_saved = cold_work - self.base_limb_products
         return max(0.0, work_saved / cold_work)
 
     def planner_efficiency(self, net_work_saved: float) -> float:
+        """Return work saved per planner invocation."""
         if self.planner_invocations <= 0:
             return 0.0
         return net_work_saved / self.planner_invocations
 
 
 def integer_digits_base_n(number: int) -> int:
+    """Count limbs needed for the magnitude."""
     bits = number.bit_length()
-    return (
-        (bits + number_base_bit_shift - 1) // number_base_bit_shift if bits > 0 else 0
-    )
+    return (bits + number_base_bit_shift - 1) // number_base_bit_shift if bits > 0 else 0
 
 
 def karatsuba_split_inputs(
     number1: int, number2: int, shift_amount: int
 ) -> tuple[int, int, int, int]:
+    """Split each operand into high and low parts."""
     mask = (1 << shift_amount) - 1
     high1 = number1 >> shift_amount
     low1 = number1 & mask
@@ -186,6 +190,7 @@ def karatsuba_multiply_iterative(
     cutoff_bits: int = DEFAULT_CUTOFF_BITS,
     stats: KaratsubaStats | None = None,
 ) -> int:
+    """Multiply signed integers using Karatsuba splitting."""
     if multiplicand == 0 or multiplier == 0:
         return 0
 
@@ -274,9 +279,7 @@ def _karatsuba_multiply_recursive_stats(
     z1 = _karatsuba_multiply_recursive_stats(
         low1 + high1, low2 + high2, cutoff_bits, stats, depth + 1
     )
-    z2 = _karatsuba_multiply_recursive_stats(
-        high1, high2, cutoff_bits, stats, depth + 1
-    )
+    z2 = _karatsuba_multiply_recursive_stats(high1, high2, cutoff_bits, stats, depth + 1)
 
     return (z2 << m_shift) + ((z1 - z2 - z0) << m2_shift) + z0
 
@@ -287,6 +290,7 @@ def karatsuba_multiply_recursive(
     cutoff_bits: int = DEFAULT_CUTOFF_BITS,
     stats: KaratsubaStats | None = None,
 ) -> int:
+    """Multiply signed integers using Karatsuba splitting."""
     if multiplicand == 0 or multiplier == 0:
         return 0
 

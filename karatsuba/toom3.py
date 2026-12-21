@@ -1,6 +1,6 @@
 """Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka.
 
-Standalone conventional Toom-3 integer multiplication algorithm with whole-subtree Karatsuba fallback.
+Standalone Toom-3 multiplication with whole-subtree Karatsuba fallback.
 Provides explicit recursive and stack-driven iterative engines.
 """
 
@@ -16,7 +16,7 @@ from karatsuba.baseline import (
 
 
 def is_toom3_eligible(d_max: int, d_min: int) -> bool:
-    """Checks whether Toom-3 3-chunk geometry interval [ceil(d_max/3), floor((d_min-1)/2)] is legal."""
+    """Check whether the three-chunk geometry interval is legal."""
     m_min = (d_max + 2) // 3
     m_max = (d_min - 1) // 2
     return m_min <= m_max and m_min >= 1
@@ -68,29 +68,25 @@ def _toom3_multiply_recursive_fast(x: int, y: int, cutoff_bits: int) -> int:
 
     num_c2 = p1 + pneg1
     c2_half, r_c2 = divmod(num_c2, 2)
-    assert r_c2 == 0, f"Toom-3 interpolation c2 div2 remainder non-zero: {r_c2}"
+    assert r_c2 == 0, f"Toom-3 interpolation c2 div2 remainder non-zero: {r_c2}"  # noqa: S101
     c2 = c2_half - c0 - c4
 
     num_s = p1 - pneg1
     s, r_s = divmod(num_s, 2)
-    assert r_s == 0, f"Toom-3 interpolation s div2 remainder non-zero: {r_s}"
+    assert r_s == 0, f"Toom-3 interpolation s div2 remainder non-zero: {r_s}"  # noqa: S101
 
     num_t = p2 - c0 - 4 * c2 - 16 * c4
     t, r_t = divmod(num_t, 2)
-    assert r_t == 0, f"Toom-3 interpolation t div2 remainder non-zero: {r_t}"
+    assert r_t == 0, f"Toom-3 interpolation t div2 remainder non-zero: {r_t}"  # noqa: S101
 
     num_c3 = t - s
     c3, r_c3 = divmod(num_c3, 3)
-    assert r_c3 == 0, f"Toom-3 interpolation c3 div3 remainder non-zero: {r_c3}"
+    assert r_c3 == 0, f"Toom-3 interpolation c3 div3 remainder non-zero: {r_c3}"  # noqa: S101
 
     c1 = s - c3
 
     return (
-        c0
-        + (c1 << m_shift)
-        + (c2 << (2 * m_shift))
-        + (c3 << (3 * m_shift))
-        + (c4 << (4 * m_shift))
+        c0 + (c1 << m_shift) + (c2 << (2 * m_shift)) + (c3 << (3 * m_shift)) + (c4 << (4 * m_shift))
     )
 
 
@@ -141,42 +137,34 @@ def _toom3_multiply_recursive_stats(
 
     p0 = _toom3_multiply_recursive_stats(v0_x, v0_y, cutoff_bits, stats, depth + 1)
     p1 = _toom3_multiply_recursive_stats(v1_x, v1_y, cutoff_bits, stats, depth + 1)
-    pneg1 = _toom3_multiply_recursive_stats(
-        vneg1_x, vneg1_y, cutoff_bits, stats, depth + 1
-    )
+    pneg1 = _toom3_multiply_recursive_stats(vneg1_x, vneg1_y, cutoff_bits, stats, depth + 1)
     p2 = _toom3_multiply_recursive_stats(v2_x, v2_y, cutoff_bits, stats, depth + 1)
-    pinf = _toom3_multiply_recursive_stats(
-        vinf_x, vinf_y, cutoff_bits, stats, depth + 1
-    )
+    pinf = _toom3_multiply_recursive_stats(vinf_x, vinf_y, cutoff_bits, stats, depth + 1)
 
     c0 = p0
     c4 = pinf
 
     num_c2 = p1 + pneg1
     c2_half, r_c2 = divmod(num_c2, 2)
-    assert r_c2 == 0, f"Toom-3 interpolation c2 div2 remainder non-zero: {r_c2}"
+    assert r_c2 == 0, f"Toom-3 interpolation c2 div2 remainder non-zero: {r_c2}"  # noqa: S101
     c2 = c2_half - c0 - c4
 
     num_s = p1 - pneg1
     s, r_s = divmod(num_s, 2)
-    assert r_s == 0, f"Toom-3 interpolation s div2 remainder non-zero: {r_s}"
+    assert r_s == 0, f"Toom-3 interpolation s div2 remainder non-zero: {r_s}"  # noqa: S101
 
     num_t = p2 - c0 - 4 * c2 - 16 * c4
     t, r_t = divmod(num_t, 2)
-    assert r_t == 0, f"Toom-3 interpolation t div2 remainder non-zero: {r_t}"
+    assert r_t == 0, f"Toom-3 interpolation t div2 remainder non-zero: {r_t}"  # noqa: S101
 
     num_c3 = t - s
     c3, r_c3 = divmod(num_c3, 3)
-    assert r_c3 == 0, f"Toom-3 interpolation c3 div3 remainder non-zero: {r_c3}"
+    assert r_c3 == 0, f"Toom-3 interpolation c3 div3 remainder non-zero: {r_c3}"  # noqa: S101
 
     c1 = s - c3
 
     return (
-        c0
-        + (c1 << m_shift)
-        + (c2 << (2 * m_shift))
-        + (c3 << (3 * m_shift))
-        + (c4 << (4 * m_shift))
+        c0 + (c1 << m_shift) + (c2 << (2 * m_shift)) + (c3 << (3 * m_shift)) + (c4 << (4 * m_shift))
     )
 
 
@@ -186,6 +174,7 @@ def toom3_multiply_recursive(
     cutoff_bits: int = DEFAULT_CUTOFF_BITS,
     stats: KaratsubaStats | None = None,
 ) -> int:
+    """Multiply signed integers using Toom-3 splitting."""
     if multiplicand == 0 or multiplier == 0:
         return 0
 
@@ -201,8 +190,8 @@ def toom3_multiply_recursive(
     return -result if is_negative else result
 
 
-def _toom3_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:
-    """True non-recursive stack-driven iterative engine for Toom-3 with whole-subtree K2 fallback."""
+def _toom3_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:  # noqa: PLR0915
+    """Multiply using a stack and whole-subtree Karatsuba fallback."""
     bx, by = x.bit_length(), y.bit_length()
     if (
         bx <= cutoff_bits
@@ -244,9 +233,7 @@ def _toom3_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:
             cd_max, cd_min = max(cd1, cd2), min(cd1, cd2)
 
             if not is_toom3_eligible(cd_max, cd_min):
-                val_stack.append(
-                    _karatsuba_multiply_iterative_fast(cx, cy, cutoff_bits)
-                )
+                val_stack.append(_karatsuba_multiply_iterative_fast(cx, cy, cutoff_bits))
                 continue
 
             m_limbs = (cd_max + 2) // 3
@@ -287,20 +274,20 @@ def _toom3_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:
 
             num_c2 = p1 + pneg1
             c2_half, r_c2 = divmod(num_c2, 2)
-            assert r_c2 == 0, f"Toom-3 interpolation c2 div2 remainder non-zero: {r_c2}"
+            assert r_c2 == 0, f"Toom-3 interpolation c2 div2 remainder non-zero: {r_c2}"  # noqa: S101
             c2 = c2_half - c0 - c4
 
             num_s = p1 - pneg1
             s, r_s = divmod(num_s, 2)
-            assert r_s == 0, f"Toom-3 interpolation s div2 remainder non-zero: {r_s}"
+            assert r_s == 0, f"Toom-3 interpolation s div2 remainder non-zero: {r_s}"  # noqa: S101
 
             num_t = p2 - c0 - 4 * c2 - 16 * c4
             t, r_t = divmod(num_t, 2)
-            assert r_t == 0, f"Toom-3 interpolation t div2 remainder non-zero: {r_t}"
+            assert r_t == 0, f"Toom-3 interpolation t div2 remainder non-zero: {r_t}"  # noqa: S101
 
             num_c3 = t - s
             c3, r_c3 = divmod(num_c3, 3)
-            assert r_c3 == 0, f"Toom-3 interpolation c3 div3 remainder non-zero: {r_c3}"
+            assert r_c3 == 0, f"Toom-3 interpolation c3 div3 remainder non-zero: {r_c3}"  # noqa: S101
 
             c1 = s - c3
 
@@ -316,10 +303,8 @@ def _toom3_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:
     return val_stack[0]
 
 
-def _toom3_multiply_iterative_stats(
-    x: int, y: int, cutoff_bits: int, stats: KaratsubaStats
-) -> int:
-    """True non-recursive stack-driven iterative engine for Toom-3 with stats tracking and K2 fallback."""
+def _toom3_multiply_iterative_stats(x: int, y: int, cutoff_bits: int, stats: KaratsubaStats) -> int:  # noqa: PLR0915
+    """Multiply using a stack, statistics, and Karatsuba fallback."""
     bx, by = x.bit_length(), y.bit_length()
     if (
         bx <= cutoff_bits
@@ -371,9 +356,7 @@ def _toom3_multiply_iterative_stats(
             cd_max, cd_min = max(cd1, cd2), min(cd1, cd2)
 
             if not is_toom3_eligible(cd_max, cd_min):
-                val_stack.append(
-                    _karatsuba_multiply_iterative_stats(cx, cy, cutoff_bits, stats)
-                )
+                val_stack.append(_karatsuba_multiply_iterative_stats(cx, cy, cutoff_bits, stats))
                 continue
 
             stats.splits += 1
@@ -415,20 +398,20 @@ def _toom3_multiply_iterative_stats(
 
             num_c2 = p1 + pneg1
             c2_half, r_c2 = divmod(num_c2, 2)
-            assert r_c2 == 0, f"Toom-3 interpolation c2 div2 remainder non-zero: {r_c2}"
+            assert r_c2 == 0, f"Toom-3 interpolation c2 div2 remainder non-zero: {r_c2}"  # noqa: S101
             c2 = c2_half - c0 - c4
 
             num_s = p1 - pneg1
             s, r_s = divmod(num_s, 2)
-            assert r_s == 0, f"Toom-3 interpolation s div2 remainder non-zero: {r_s}"
+            assert r_s == 0, f"Toom-3 interpolation s div2 remainder non-zero: {r_s}"  # noqa: S101
 
             num_t = p2 - c0 - 4 * c2 - 16 * c4
             t, r_t = divmod(num_t, 2)
-            assert r_t == 0, f"Toom-3 interpolation t div2 remainder non-zero: {r_t}"
+            assert r_t == 0, f"Toom-3 interpolation t div2 remainder non-zero: {r_t}"  # noqa: S101
 
             num_c3 = t - s
             c3, r_c3 = divmod(num_c3, 3)
-            assert r_c3 == 0, f"Toom-3 interpolation c3 div3 remainder non-zero: {r_c3}"
+            assert r_c3 == 0, f"Toom-3 interpolation c3 div3 remainder non-zero: {r_c3}"  # noqa: S101
 
             c1 = s - c3
 
@@ -450,6 +433,7 @@ def toom3_multiply_iterative(
     cutoff_bits: int = DEFAULT_CUTOFF_BITS,
     stats: KaratsubaStats | None = None,
 ) -> int:
+    """Multiply signed integers using Toom-3 splitting."""
     if multiplicand == 0 or multiplier == 0:
         return 0
 

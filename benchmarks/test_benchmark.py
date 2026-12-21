@@ -14,16 +14,16 @@ def pregenerated_operands() -> dict[int, list[tuple[int, int]]]:
     random.seed(42)
     dataset: dict[int, list[tuple[int, int]]] = {}
     for nbits in BIT_SIZES:
-        pairs = []
-        for _ in range(20):
-            pairs.append((random.getrandbits(nbits), random.getrandbits(nbits)))
+        pairs = [(random.getrandbits(nbits), random.getrandbits(nbits)) for _ in range(20)]
         dataset[nbits] = pairs
     return dataset
 
 
 @pytest.mark.parametrize("nbits", BIT_SIZES)
 def test_benchmark_python_native_by_bits(
-    benchmark: Any, pregenerated_operands: dict[int, list[tuple[int, int]]], nbits: int
+    benchmark: Any,  # noqa: ANN401
+    pregenerated_operands: dict[int, list[tuple[int, int]]],
+    nbits: int,
 ) -> None:
     pairs = pregenerated_operands[nbits]
 
@@ -36,7 +36,9 @@ def test_benchmark_python_native_by_bits(
 
 @pytest.mark.parametrize("nbits", BIT_SIZES)
 def test_benchmark_iterative_by_bits(
-    benchmark: Any, pregenerated_operands: dict[int, list[tuple[int, int]]], nbits: int
+    benchmark: Any,  # noqa: ANN401
+    pregenerated_operands: dict[int, list[tuple[int, int]]],
+    nbits: int,
 ) -> None:
     pairs = pregenerated_operands[nbits]
 
@@ -49,7 +51,9 @@ def test_benchmark_iterative_by_bits(
 
 @pytest.mark.parametrize("nbits", BIT_SIZES)
 def test_benchmark_recursive_by_bits(
-    benchmark: Any, pregenerated_operands: dict[int, list[tuple[int, int]]], nbits: int
+    benchmark: Any,  # noqa: ANN401
+    pregenerated_operands: dict[int, list[tuple[int, int]]],
+    nbits: int,
 ) -> None:
     pairs = pregenerated_operands[nbits]
 
@@ -62,7 +66,9 @@ def test_benchmark_recursive_by_bits(
 
 @pytest.mark.parametrize("cutoff", CUTOFF_SWEEP)
 def test_benchmark_cutoff_sweep(
-    benchmark: Any, pregenerated_operands: dict[int, list[tuple[int, int]]], cutoff: int
+    benchmark: Any,  # noqa: ANN401
+    pregenerated_operands: dict[int, list[tuple[int, int]]],
+    cutoff: int,
 ) -> None:
     pairs = pregenerated_operands[4096]
 
