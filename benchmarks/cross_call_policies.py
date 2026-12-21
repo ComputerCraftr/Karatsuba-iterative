@@ -17,7 +17,18 @@ from karatsuba.adaptive_multiply import _combine, _schedule
 from karatsuba.planner import PlannerCacheSynopsis
 from karatsuba.splits import choose_split
 
-POLICIES = ("native", "fixed", "adaptive", "shallow", "read-only", "write-only", "neither", "lean")
+POLICIES = (
+    "native",
+    "fixed",
+    "adaptive",
+    "loop-default",
+    "shallow",
+    "read-only",
+    "write-only",
+    "write-then-read",
+    "neither",
+    "lean-handoff",
+)
 
 
 def experimental(x: int, y: int, cache: MemoCache, policy: str) -> int:
@@ -29,7 +40,7 @@ def experimental(x: int, y: int, cache: MemoCache, policy: str) -> int:
     floor = cache.min_cache_bits
     stack = [(0, abs(x), abs(y), 1, 1)]
     values: list[tuple[int, int]] = []
-    synopsis = PlannerCacheSynopsis.recent(cache) if len(cache) and policy != "lean" else None
+    synopsis = PlannerCacheSynopsis.recent(cache) if len(cache) and reads else None
     while stack:
         op, a, b, arg, depth = stack.pop()
         if op == -1:
@@ -75,6 +86,28 @@ def experimental(x: int, y: int, cache: MemoCache, policy: str) -> int:
     return -result if (x < 0) != (y < 0) else result
 
 
+def lean_prime(x: int, y: int, cache: MemoCache) -> int:
+    """Split once, use fixed Karatsuba on children and admit shallow results."""
+    a, b = abs(x), abs(y)
+    shift = min((a.bit_length() + 15) // 16, (b.bit_length() + 15) // 16) // 2 * 16
+    mask = (1 << shift) - 1
+    low_a, low_b = a & mask, b & mask
+    high_a, high_b = a >> shift, b >> shift
+    children = ((low_a, low_b), (low_a + high_a, low_b + high_b), (high_a, high_b))
+    products = []
+    works = []
+    for u, v in children:
+        product = karatsuba_multiply_iterative(u, v, cutoff_bits=cache.cutoff_bits)
+        work = ((u.bit_length() + 15) // 16) * ((v.bit_length() + 15) // 16)
+        cache.insert(u, v, product, work)
+        products.append(product)
+        works.append(work)
+    low, middle, high = products
+    result = (high << (2 * shift)) + ((middle - high - low) << shift) + low
+    cache.insert(a, b, result, sum(works))
+    return -result if (x < 0) != (y < 0) else result
+
+
 def multiply(policy: str, x: int, y: int, cache: MemoCache, *, second: bool = False) -> int:
     """Select native, fixed, current or benchmark-only policy."""
     if policy == "native":
@@ -82,11 +115,9 @@ def multiply(policy: str, x: int, y: int, cache: MemoCache, *, second: bool = Fa
     if policy == "fixed":
         return karatsuba_multiply_iterative(x, y, cutoff_bits=cache.cutoff_bits)
     if policy == "lean-handoff":
-        return (
-            adaptive_multiply_iterative(x, y, cache)
-            if second
-            else experimental(x, y, cache, "lean")
-        )
+        return adaptive_multiply_iterative(x, y, cache) if second else lean_prime(x, y, cache)
+    if policy == "write-then-read":
+        return experimental(x, y, cache, "read-only" if second else "write-only")
     if policy == "adaptive":
         return adaptive_multiply_iterative(x, y, cache)
     return experimental(x, y, cache, policy)
@@ -159,6 +190,9 @@ def main() -> None:
                                 "total_ns": [a + b for a, b in samples],
                                 "target_state": state,
                                 "target_written_by_policy": target in policy_proof.first_keys,
+                                "first_keys": [
+                                    list(key) for key in sorted(policy_proof.first_keys)
+                                ],
                                 "target_execution_hit": target in policy_proof.credited,
                                 "target_plan_hit": target in policy_proof.plan_credited,
                                 "execution_hits": [
@@ -175,7 +209,7 @@ def main() -> None:
                 "revision": args.revision,
                 "python": sys.version,
                 "platform": platform.platform(),
-                "command": sys.argv,
+                "command": ["python", "-m", "benchmarks.cross_call_policies", *sys.argv[1:]],
                 "rows": rows,
             },
             indent=2,

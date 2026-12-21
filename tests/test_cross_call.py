@@ -23,7 +23,16 @@ def test_priming_provenance(bits: int, cutoff: int, label: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "policy", ["shallow", "read-only", "write-only", "neither", "lean", "lean-handoff"]
+    "policy",
+    [
+        "shallow",
+        "read-only",
+        "write-only",
+        "neither",
+        "lean-handoff",
+        "write-then-read",
+        "loop-default",
+    ],
 )
 def test_experimental_policies(policy: str) -> None:
     """Each benchmark policy preserves signed results on both calls."""
@@ -31,3 +40,14 @@ def test_experimental_policies(policy: str) -> None:
     cache = MemoCache(cutoff_bits=128)
     assert multiply(policy, *case.first, cache) == case.first[0] * case.first[1]
     assert multiply(policy, *case.second, cache, second=True) == case.second[0] * case.second[1]
+
+
+def test_write_only_and_neither_skip_planner_probes() -> None:
+    """Cached prior work cannot trigger planner probes in disabled-read modes."""
+    case = make_case(2048, "low", 12501)
+    for policy in ("write-only", "neither"):
+        cache = MemoCache(cutoff_bits=128)
+        multiply("adaptive", *case.first, cache)
+        cache.reset_metrics()
+        assert multiply(policy, *case.second, cache) == case.second[0] * case.second[1]
+        assert cache.plan_probes == 0
