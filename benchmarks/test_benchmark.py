@@ -1,9 +1,12 @@
 import random
-from typing import Any
+from typing import TYPE_CHECKING
 
 import pytest
 
 import karatsuba
+
+if TYPE_CHECKING:
+    from benchmarks import Benchmark
 
 BIT_SIZES = [128, 256, 512, 1023, 1024, 1025, 2048, 4096, 8192, 16384]
 CUTOFF_SWEEP = [256, 512, 768, 1024, 1536, 2048, 3072]
@@ -21,7 +24,7 @@ def pregenerated_operands() -> dict[int, list[tuple[int, int]]]:
 
 @pytest.mark.parametrize("nbits", BIT_SIZES)
 def test_benchmark_python_native_by_bits(
-    benchmark: Any,  # noqa: ANN401
+    benchmark: Benchmark,
     pregenerated_operands: dict[int, list[tuple[int, int]]],
     nbits: int,
 ) -> None:
@@ -36,7 +39,7 @@ def test_benchmark_python_native_by_bits(
 
 @pytest.mark.parametrize("nbits", BIT_SIZES)
 def test_benchmark_iterative_by_bits(
-    benchmark: Any,  # noqa: ANN401
+    benchmark: Benchmark,
     pregenerated_operands: dict[int, list[tuple[int, int]]],
     nbits: int,
 ) -> None:
@@ -51,7 +54,7 @@ def test_benchmark_iterative_by_bits(
 
 @pytest.mark.parametrize("nbits", BIT_SIZES)
 def test_benchmark_recursive_by_bits(
-    benchmark: Any,  # noqa: ANN401
+    benchmark: Benchmark,
     pregenerated_operands: dict[int, list[tuple[int, int]]],
     nbits: int,
 ) -> None:
@@ -66,7 +69,7 @@ def test_benchmark_recursive_by_bits(
 
 @pytest.mark.parametrize("cutoff", CUTOFF_SWEEP)
 def test_benchmark_cutoff_sweep(
-    benchmark: Any,  # noqa: ANN401
+    benchmark: Benchmark,
     pregenerated_operands: dict[int, list[tuple[int, int]]],
     cutoff: int,
 ) -> None:
