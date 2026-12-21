@@ -103,14 +103,16 @@ def main() -> None:
     parser.add_argument(
         "--engines",
         nargs="+",
-        default=["native", "fixed", "toom", "memo", "adaptive", "phase4"],
+        default=["native", "fixed", "toom", "adaptive", "phase4"],
     )
     args = parser.parse_args()
     try:
         revision = (
             args.revision
             or subprocess.check_output(
-                ["git", "rev-parse", "HEAD"],  # noqa: S607 cwd=Path(k.__file__).parent, text=True
+                ["git", "rev-parse", "HEAD"],  # noqa: S607
+                cwd=Path(k.__file__).parent,
+                text=True,
             ).strip()
         )
     except subprocess.SubprocessError, OSError:
