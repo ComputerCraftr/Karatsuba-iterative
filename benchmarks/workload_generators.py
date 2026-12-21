@@ -1,8 +1,5 @@
-"""
-Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
-
-Synthetic workload generators for memoization research (Workloads A through H + Phase 2 Off-Midpoint Workloads).
-"""
+# Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
+"""Generate deterministic multiplication workloads."""
 
 import random
 
@@ -55,7 +52,7 @@ def generate_workload_d_aligned_low_subtree(
 def generate_workload_off_midpoint_lsb(
     count: int, total_bits: int, cached_bits: int, seed: int = 42
 ) -> tuple[tuple[int, int], list[tuple[int, int]]]:
-    """Generates an off-midpoint cached least-significant block (LSB prefix) and test pairs."""
+    """Generate an off-midpoint cached least-significant block (LSB prefix) and test pairs."""
     rnd = random.Random(seed)
     cached_x = rnd.getrandbits(cached_bits) | (1 << (cached_bits - 1))
     cached_y = rnd.getrandbits(cached_bits) | (1 << (cached_bits - 1))
@@ -74,7 +71,7 @@ def generate_workload_off_midpoint_lsb(
 def generate_workload_off_midpoint_msb(
     count: int, total_bits: int, cached_bits: int, seed: int = 42
 ) -> tuple[tuple[int, int], list[tuple[int, int]]]:
-    """Generates an off-midpoint cached most-significant block (MSB suffix) and test pairs."""
+    """Generate an off-midpoint cached most-significant block (MSB suffix) and test pairs."""
     rnd = random.Random(seed)
     cached_x = rnd.getrandbits(cached_bits) | (1 << (cached_bits - 1))
     cached_y = rnd.getrandbits(cached_bits) | (1 << (cached_bits - 1))

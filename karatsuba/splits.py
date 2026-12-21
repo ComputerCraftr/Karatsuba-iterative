@@ -81,7 +81,7 @@ def choose_split(
     def probe(a: int, b: int) -> MemoEntry | None:
         key = (a, b) if a <= b else (b, a)
         if key not in probes:
-            probes[key] = cache.peek(a, b)
+            probes[key] = cache.get(a, b, is_plan_probe=True)
         return probes[key]
 
     best = fallback

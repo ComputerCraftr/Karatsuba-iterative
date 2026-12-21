@@ -1,19 +1,15 @@
-"""
-Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
+# Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
+"""Optional counters for the mixed multiplication engine."""
 
-HybridMultiplicationStats dataclass extending KaratsubaStats with Toom-3 kernel tracking fields.
-"""
-
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from karatsuba.baseline import KaratsubaStats
 
 
 @dataclass(slots=True)
 class HybridMultiplicationStats(KaratsubaStats):
+    """Count chosen algorithms and shifts without recording operand values."""
+
     karatsuba_nodes: int = 0
     toom3_nodes: int = 0
-    toom3_candidates_evaluated: int = 0
-    toom3_plans_selected: int = 0
-    toom3_plans_rejected: int = 0
-    toom3_cache_hits_predicted: int = 0
+    split_counts: dict[tuple[int, int], int] = field(default_factory=dict)
