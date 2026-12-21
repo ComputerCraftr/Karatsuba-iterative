@@ -1,20 +1,19 @@
-"""
-Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
+"""Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka.
 
 Phase4Planner for joint Phase 3 (K2/T3) and Sparse Block Convolution candidate evaluation.
 Includes ProductHit bounded beam search over subrange hit boundaries.
 """
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from karatsuba.baseline import number_base_bit_shift
 from karatsuba.block_convolution import BlockSpec, partition_operand, slice_limbs
-from karatsuba.hybrid_planner import TOOM3_STRUCTURAL_MIN_BITS, HybridPlanner
-from karatsuba.memo_cache import MemoCache
-from karatsuba.multiplication_plan import MultiplicationPlan
 from karatsuba.multiply_cost import estimate_cold_work_from_bits
-from karatsuba.planner import PlannerCacheSynopsis
 from karatsuba.subrange_index import SubrangeFingerprintIndex
+
+if TYPE_CHECKING:
+    from karatsuba.memo_cache import MemoCache
 
 MAX_DISCOVERED_HITS = 16
 MAX_BLOCKS_PER_OPERAND = 8
@@ -24,6 +23,8 @@ PARTITION_BEAM_WIDTH = 4
 
 @dataclass(frozen=True, slots=True)
 class ProductHit:
+    """A pair of cached interior blocks."""
+
     x_interval: tuple[int, int]  # (start_limb, limb_count)
     y_interval: tuple[int, int]  # (start_limb, limb_count)
     estimated_saved_work: float
@@ -31,13 +32,12 @@ class ProductHit:
 
 @dataclass(frozen=True, slots=True)
 class BlockConvolutionPlan:
+    """Block partitions selected for multiplication."""
+
     x_block_specs: tuple[BlockSpec, ...]
     y_block_specs: tuple[BlockSpec, ...]
     estimated_residual_cost: float
     predicted_cached_products: int
-
-
-Phase4Plan = MultiplicationPlan | BlockConvolutionPlan
 
 
 def _are_intervals_compatible(
@@ -46,7 +46,7 @@ def _are_intervals_compatible(
     cand_x: tuple[int, int],
     cand_y: tuple[int, int],
 ) -> bool:
-    """Checks that intervals are either identical or completely disjoint (no partial overlaps)."""
+    """Check that intervals are identical or disjoint."""
     for sx in selected_x:
         if sx != cand_x:
             start1, end1 = sx[0], sx[0] + sx[1]
@@ -65,32 +65,25 @@ def _are_intervals_compatible(
 
 
 class Phase4Planner:
-    def __init__(self, hybrid_planner: HybridPlanner | None = None) -> None:
-        self.hybrid_planner: HybridPlanner = (
-            hybrid_planner if hybrid_planner is not None else HybridPlanner()
-        )
+    """Select block partitions using cached interior products."""
 
-    def plan(
+    def plan(  # noqa: C901, PLR0912, PLR0915
         self,
         x: int,
         y: int,
         cache: MemoCache,
-        synopsis: PlannerCacheSynopsis | None = None,
-        toom3_min_bits: int = TOOM3_STRUCTURAL_MIN_BITS,
-    ) -> Phase4Plan:
+    ) -> BlockConvolutionPlan | None:
+        """Find a profitable partition, if one exists."""
         cutoff = cache.cutoff_bits
         bx, by = abs(x).bit_length(), abs(y).bit_length()
         d1 = (bx + number_base_bit_shift - 1) // number_base_bit_shift
         d2 = (by + number_base_bit_shift - 1) // number_base_bit_shift
 
-        p3_plan = self.hybrid_planner.plan(
-            x, y, cache, synopsis, toom3_min_bits=toom3_min_bits
-        )
-        best_plan: Phase4Plan = p3_plan
-        best_cost = p3_plan.estimated_residual_cost
-
         if len(cache) == 0:
-            return best_plan
+            return None
+
+        best_plan: BlockConvolutionPlan | None = None
+        best_cost = estimate_cold_work_from_bits(bx, by, cutoff)
 
         index = SubrangeFingerprintIndex(cache, max_widths=16)
         x_matches = index.discover_matches(x)
@@ -126,12 +119,8 @@ class Phase4Planner:
             for saved_work, selected in beam:
                 sel_x = [h.x_interval for h in selected]
                 sel_y = [h.y_interval for h in selected]
-                if _are_intervals_compatible(
-                    sel_x, sel_y, hit.x_interval, hit.y_interval
-                ):
-                    new_candidates.append(
-                        (saved_work + hit.estimated_saved_work, selected + [hit])
-                    )
+                if _are_intervals_compatible(sel_x, sel_y, hit.x_interval, hit.y_interval):
+                    new_candidates.append((saved_work + hit.estimated_saved_work, [*selected, hit]))
 
             beam.extend(new_candidates)
             beam.sort(key=lambda item: item[0], reverse=True)

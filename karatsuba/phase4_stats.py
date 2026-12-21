@@ -1,7 +1,6 @@
-"""
-Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
+"""Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka.
 
-Phase4MultiplicationStats dataclass extending HybridMultiplicationStats with Block Convolution tracking.
+Counters for sparse block convolution.
 """
 
 from dataclasses import dataclass
@@ -11,6 +10,8 @@ from karatsuba.hybrid_stats import HybridMultiplicationStats
 
 @dataclass(slots=True)
 class Phase4MultiplicationStats(HybridMultiplicationStats):
+    """Counters for block multiplication and adaptive execution."""
+
     block_convolution_nodes: int = 0
     total_matrix_cells: int = 0
     unique_product_nodes: int = 0

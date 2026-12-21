@@ -1,20 +1,22 @@
-"""
-Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
+"""Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka.
 
 Fingerprint-based multi-resolution subrange index for mapping cached entries to operand subranges.
 """
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from karatsuba.baseline import number_base_bit_shift
-from karatsuba.memo_cache import MemoCache
+
+if TYPE_CHECKING:
+    from karatsuba.memo_cache import MemoCache
 
 MODULUS = (1 << 61) - 1  # Mersenne prime 2^61 - 1 for fast rolling hash
 BASE = 65537  # Base > 2^16
 
 
 def _to_limbs(n: int) -> list[int]:
-    """Converts a non-negative integer into a list of 16-bit unsigned limbs (LSB first)."""
+    """Convert a non-negative integer into a list of 16-bit unsigned limbs (LSB first)."""
     limbs: list[int] = []
     val = abs(n)
     if val == 0:
@@ -34,7 +36,7 @@ def _limb_slice_to_int(limbs: list[int], start: int, count: int) -> int:
 
 
 def compute_limb_fingerprint(limbs: list[int], start: int, count: int) -> int:
-    """Computes polynomial fingerprint for limbs[start .. start+count-1] (MSB to LSB order)."""
+    """Compute polynomial fingerprint for limbs[start .. start+count-1] (MSB to LSB order)."""
     h = 0
     for i in range(start + count - 1, start - 1, -1):
         h = (h * BASE + limbs[i]) % MODULUS
@@ -43,6 +45,8 @@ def compute_limb_fingerprint(limbs: list[int], start: int, count: int) -> int:
 
 @dataclass(frozen=True, slots=True)
 class CachedOperandRef:
+    """A cached operand referenced by a fingerprint."""
+
     cache_key: tuple[int, int]
     side: int  # 0 for key[0], 1 for key[1]
     value: int
@@ -52,13 +56,18 @@ class CachedOperandRef:
 
 @dataclass(frozen=True, slots=True)
 class SubrangeMatch:
+    """A verified match for an interior operand range."""
+
     start_limb: int
     limb_count: int
     cached_ref: CachedOperandRef
 
 
 class SubrangeFingerprintIndex:
+    """Index cached operands for interior range discovery."""
+
     def __init__(self, cache: MemoCache, max_widths: int = 16) -> None:
+        """Index a bounded set of valuable cached widths."""
         self.cutoff_bits: int = cache.cutoff_bits
         self._index: dict[tuple[int, int], list[CachedOperandRef]] = {}
         self.valuable_lengths: list[int] = []
@@ -67,12 +76,8 @@ class SubrangeFingerprintIndex:
 
         for key, entry in cache.entries_snapshot():
             ax, ay = key[0], key[1]
-            lx = (
-                entry.operand_bits_x + number_base_bit_shift - 1
-            ) // number_base_bit_shift
-            ly = (
-                entry.operand_bits_y + number_base_bit_shift - 1
-            ) // number_base_bit_shift
+            lx = (entry.operand_bits_x + number_base_bit_shift - 1) // number_base_bit_shift
+            ly = (entry.operand_bits_y + number_base_bit_shift - 1) // number_base_bit_shift
 
             length_work[lx] = length_work.get(lx, 0) + entry.recompute_work
             length_work[ly] = length_work.get(ly, 0) + entry.recompute_work
@@ -107,7 +112,7 @@ class SubrangeFingerprintIndex:
             self._index.setdefault((ly, fy), []).append(ref_y)
 
         sorted_lens = sorted(
-            length_work.keys(), key=lambda l: length_work[l], reverse=True
+            length_work.keys(), key=lambda length: length_work[length], reverse=True
         )
         self.valuable_lengths = sorted_lens[:max_widths]
 
@@ -117,7 +122,7 @@ class SubrangeFingerprintIndex:
         max_matches_per_len: int = 8,
         max_total_verifications: int = 64,
     ) -> list[SubrangeMatch]:
-        """Scans operand at valuable lengths and returns verified SubrangeMatch objects."""
+        """Scan the operand and return verified subrange matches."""
         if operand == 0:
             return []
 
@@ -126,29 +131,24 @@ class SubrangeFingerprintIndex:
         matches: list[SubrangeMatch] = []
         verifications = 0
 
-        for L in self.valuable_lengths:
-            if L > n_limbs:
+        for length in self.valuable_lengths:
+            if n_limbs < length:
                 continue
 
             len_matches = 0
-            for start in range(n_limbs - L + 1):
-                if (
-                    len_matches >= max_matches_per_len
-                    or verifications >= max_total_verifications
-                ):
+            for start in range(n_limbs - length + 1):
+                if len_matches >= max_matches_per_len or verifications >= max_total_verifications:
                     break
 
-                h = compute_limb_fingerprint(limbs, start, L)
-                candidates = self._index.get((L, h))
+                h = compute_limb_fingerprint(limbs, start, length)
+                candidates = self._index.get((length, h))
                 if candidates:
-                    actual_val = _limb_slice_to_int(limbs, start, L)
+                    actual_val = _limb_slice_to_int(limbs, start, length)
                     for ref in candidates:
                         verifications += 1
                         if actual_val == ref.value:
                             matches.append(
-                                SubrangeMatch(
-                                    start_limb=start, limb_count=L, cached_ref=ref
-                                )
+                                SubrangeMatch(start_limb=start, limb_count=length, cached_ref=ref)
                             )
                             len_matches += 1
                             break

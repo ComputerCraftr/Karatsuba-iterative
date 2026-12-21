@@ -1,5 +1,4 @@
-"""
-Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
+"""Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka.
 
 Irregular Block Partitioning, Sparse Block Matrix DAG Convolution, and Reconstruction Engine.
 """
@@ -14,20 +13,21 @@ from karatsuba.phase4_stats import Phase4MultiplicationStats
 
 @dataclass(frozen=True, slots=True)
 class BlockSpec:
+    """A contiguous range of operand limbs."""
+
     start_limb: int
     limb_count: int
 
 
 def slice_limbs(operand: int, spec: BlockSpec) -> int:
+    """Extract the specified limbs."""
     shift = spec.start_limb * number_base_bit_shift
     mask = (1 << (spec.limb_count * number_base_bit_shift)) - 1
     return (abs(operand) >> shift) & mask
 
 
-def partition_operand(
-    total_limbs: int, specs: tuple[BlockSpec, ...]
-) -> tuple[BlockSpec, ...]:
-    """Ensures operand from limb 0 to total_limbs is covered exactly once with no gaps or overlaps."""
+def partition_operand(total_limbs: int, specs: tuple[BlockSpec, ...]) -> tuple[BlockSpec, ...]:
+    """Cover the operand limbs exactly once, without gaps or overlaps."""
     if not specs:
         return (BlockSpec(start_limb=0, limb_count=total_limbs),)
 
@@ -38,9 +38,7 @@ def partition_operand(
     for s in sorted_specs:
         if s.start_limb > current_limb:
             full_partition.append(
-                BlockSpec(
-                    start_limb=current_limb, limb_count=s.start_limb - current_limb
-                )
+                BlockSpec(start_limb=current_limb, limb_count=s.start_limb - current_limb)
             )
         full_partition.append(s)
         current_limb = s.start_limb + s.limb_count
@@ -53,7 +51,7 @@ def partition_operand(
     return tuple(full_partition)
 
 
-def execute_block_convolution(
+def execute_block_convolution(  # noqa: PLR0913, PLR0917
     x: int,
     y: int,
     x_specs: tuple[BlockSpec, ...],
@@ -61,7 +59,7 @@ def execute_block_convolution(
     cache: MemoCache,
     stats: KaratsubaStats | None = None,
 ) -> int:
-    """Executes irregular block DAG convolution over x and y partitions."""
+    """Execute irregular block convolution over operand partitions."""
     bx, by = abs(x).bit_length(), abs(y).bit_length()
     lx = (bx + number_base_bit_shift - 1) // number_base_bit_shift
     ly = (by + number_base_bit_shift - 1) // number_base_bit_shift

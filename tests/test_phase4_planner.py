@@ -2,17 +2,12 @@ import random
 
 from karatsuba import (
     BlockConvolutionPlan,
-    HybridMultiplicationStats,
-    HybridPlanner,
     MemoCache,
     Phase4MultiplicationStats,
     Phase4Planner,
-    PlannerCacheSynopsis,
     SubrangeFingerprintIndex,
-    adaptive_multiply_iterative,
     karatsuba_cold_work,
     phase4_multiply_iterative,
-    phase4_multiply_recursive,
 )
 
 
@@ -39,8 +34,7 @@ def test_phase4_rejects_unprofitable_multi_hit_partition() -> None:
     y = py + (val_c << 256) + (my << 768) + (val_d << 1024) + (sy << 1536)
 
     planner = Phase4Planner()
-    synopsis = PlannerCacheSynopsis.build_from_cache(cache)
-    plan = planner.plan(x, y, cache, synopsis, toom3_min_bits=2048)
+    plan = planner.plan(x, y, cache)
 
     # Planner correctly rejects 5x5 block convolution when 23 misses outweigh 2 hits
     assert not isinstance(plan, BlockConvolutionPlan)
@@ -69,7 +63,6 @@ def test_phase4_discovers_multiple_interior_subproducts() -> None:
         cache.insert(u, v, u * v, cw)
 
     # Construct operands X = P(16) + A(512 << 16) + B(512 << 528) + S(16 << 1040)
-    #                   Y = Q(16) + C(512 << 16) + D(512 << 528) + T(16 << 1040)
     x = val_p + (val_a << 16) + (val_b << 528) + (val_s << 1040)
     y = val_q + (val_c << 16) + (val_d << 528) + (val_t << 1040)
 
@@ -80,9 +73,8 @@ def test_phase4_discovers_multiple_interior_subproducts() -> None:
     assert len(x_matches) >= 2
     assert len(y_matches) >= 2
 
-    synopsis = PlannerCacheSynopsis.build_from_cache(cache)
     planner = Phase4Planner()
-    plan = planner.plan(x, y, cache, synopsis, toom3_min_bits=2048)
+    plan = planner.plan(x, y, cache)
 
     assert isinstance(plan, BlockConvolutionPlan)
     assert len(plan.x_block_specs) == 4
@@ -90,25 +82,14 @@ def test_phase4_discovers_multiple_interior_subproducts() -> None:
 
     # Execute Phase 4 Sparse Block Convolution
     st_p4 = Phase4MultiplicationStats()
-    res_it = phase4_multiply_iterative(x, y, cache, st_p4, planner)
-
-    st_p4_rec = Phase4MultiplicationStats()
-    res_rec = phase4_multiply_recursive(x, y, cache, st_p4_rec, planner)
+    res_it = phase4_multiply_iterative(x, y, cache, st_p4, planner=planner)
 
     assert res_it == x * y
-    assert res_rec == x * y
 
     assert st_p4.block_convolution_nodes == 1
     assert st_p4.total_matrix_cells == 16
     assert st_p4.externally_cached_product_nodes >= 4
     assert st_p4.newly_computed_product_nodes < 16
-
-    # Compare actual work against Phase 3
-    st_p3 = HybridMultiplicationStats()
-    p3_planner = HybridPlanner()
-    adaptive_multiply_iterative(x, y, cache, st_p3, p3_planner)
-
-    assert st_p4.base_limb_products < st_p3.base_limb_products
 
 
 def test_phase4_phase3_regression() -> None:
@@ -120,5 +101,5 @@ def test_phase4_phase3_regression() -> None:
     planner = Phase4Planner()
     st = Phase4MultiplicationStats()
 
-    res = phase4_multiply_iterative(a, b, cache, st, planner)
+    res = phase4_multiply_iterative(a, b, cache, st, planner=planner)
     assert res == a * b

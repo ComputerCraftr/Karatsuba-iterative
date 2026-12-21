@@ -11,9 +11,7 @@ def test_subrange_fingerprint_basic() -> None:
     random.seed(42)
     cached_val_a = random.getrandbits(512)
     cached_val_b = random.getrandbits(512)
-    cache.insert(
-        cached_val_a, cached_val_b, cached_val_a * cached_val_b, recompute_work=100
-    )
+    cache.insert(cached_val_a, cached_val_b, cached_val_a * cached_val_b, recompute_work=100)
 
     # Embed cached_val_a inside a 1536-bit number x at limb offset 16 (256 bits)
     prefix = random.getrandbits(256)
