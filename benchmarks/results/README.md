@@ -65,11 +65,14 @@ from statistics import geometric_mean
 with gzip.open("benchmarks/results/full.json.gz", "rt") as stream:
     runs = json.load(stream)
 
+
 def medians(name):
     return {
         (row["bits"], row["seed"], row["workload"]): row["median_ns"]
-        for row in runs[name]["rows"] if row["engine"] == "adaptive"
+        for row in runs[name]["rows"]
+        if row["engine"] == "adaptive"
     }
+
 
 old, new = medians("original"), medians("final")
 assert old.keys() == new.keys()
