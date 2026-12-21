@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import platform
 import random
 import statistics
@@ -12,8 +13,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from karatsuba.baseline import karatsuba_multiply_iterative
-from karatsuba.toom3 import toom3_multiply_iterative
+from karatsuba import karatsuba_multiply_iterative, toom3_multiply_iterative
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -39,20 +39,38 @@ def _inverse() -> tuple[tuple[Fraction, ...], ...]:
     return tuple(tuple(row[5:]) for row in rows)
 
 
-_INVERSE = _inverse()
+def _integer_rows() -> tuple[tuple[tuple[int, ...], int], ...]:
+    result = []
+    for row in _inverse():
+        denominator = math.lcm(*(value.denominator for value in row))
+        result.append(
+            (
+                tuple(value.numerator * (denominator // value.denominator) for value in row),
+                denominator,
+            )
+        )
+    return tuple(result)
 
 
-def interpolate(values: tuple[int, int, int, int, int, int, int]) -> tuple[int, ...]:
+_INTEGER_ROWS = _integer_rows()
+
+
+def interpolate(values: tuple[int, ...]) -> tuple[int, ...]:
     """Recover polynomial coefficients from products at 0, ±1, ±2, 3 and infinity."""
+    if len(values) != 7:
+        message = "expected seven products"
+        raise ValueError(message)
     low, *middle, high = values
     adjusted = [v - low - high * point**6 for point, v in zip(_POINTS, middle, strict=True)]
     coefficients = []
-    for row in _INVERSE:
-        value = sum((factor * term for factor, term in zip(row, adjusted, strict=True)), Fraction())
-        if value.denominator != 1:
+    for row, denominator in _INTEGER_ROWS:
+        value, remainder = divmod(
+            sum(factor * term for factor, term in zip(row, adjusted, strict=True)), denominator
+        )
+        if remainder:
             message = "interpolation is not integral"
             raise ValueError(message)
-        coefficients.append(value.numerator)
+        coefficients.append(value)
     return (low, *coefficients, high)
 
 
@@ -68,8 +86,10 @@ def toom4(
         return (-1 if (x < 0) != (y < 0) else 1) * toom4(abs(x), abs(y), cutoff, cache, timings)
     key = (x, y) if x <= y else (y, x)
     if cache is not None and key in cache:
+        if timings is not None:
+            timings["hits"] += 1
         return cache[key]
-    if min(x.bit_length(), y.bit_length()) <= cutoff:
+    if min(x.bit_length(), y.bit_length()) <= max(cutoff, 8):
         return x * y
     shift = (max(x.bit_length(), y.bit_length()) + 3) // 4
     mask = (1 << shift) - 1
@@ -94,7 +114,7 @@ def toom4(
         )
     products = tuple(toom4(u, v, cutoff, cache, timings) for u, v in pairs)
     started = time.perf_counter_ns() if timings is not None else 0
-    coefficients = interpolate(products)  # type: ignore[arg-type]
+    coefficients = interpolate(products)
     result = sum(value << (shift * i) for i, value in enumerate(coefficients))
     if timings is not None:
         timings["interpolation_ns"] += time.perf_counter_ns() - started
@@ -122,12 +142,15 @@ def main() -> None:
         mask = (1 << shift) - 1
         pair = (x & mask, y & mask)
         key = tuple(sorted(pair))
+        warm_seed = {key: pair[0] * pair[1]}
+        warm_caches = [warm_seed.copy() for _ in range(args.repeats)]
         algorithms: dict[str, Callable[[], int]] = {
             "native": lambda: x * y,  # noqa: B023
             "karatsuba": lambda: karatsuba_multiply_iterative(x, y, cutoff_bits=args.cutoff),  # noqa: B023
             "toom3": lambda: toom3_multiply_iterative(x, y, cutoff_bits=args.cutoff),  # noqa: B023
+            "toom4-fixed": lambda: toom4(x, y, args.cutoff),  # noqa: B023
             "toom4-cold": lambda: toom4(x, y, args.cutoff, {}),  # noqa: B023
-            "toom4-warm": lambda: toom4(x, y, args.cutoff, {key: pair[0] * pair[1]}),  # noqa: B023
+            "toom4-warm": lambda: toom4(x, y, args.cutoff, warm_caches[repeat]),  # noqa: B023
         }
         samples: dict[str, list[int]] = {name: [] for name in algorithms}
         for repeat in range(args.repeats):
@@ -139,14 +162,38 @@ def main() -> None:
                 samples[name].append(time.perf_counter_ns() - start)
                 if result != x * y:
                     raise ArithmeticError(name)
-        metrics = {"evaluation_ns": 0, "interpolation_ns": 0, "nodes": 0, "max_child_bits": 0}
-        toom4(x, y, args.cutoff, {}, metrics)
+
+        def make_metrics() -> dict[str, int]:
+            return {
+                "evaluation_ns": 0,
+                "interpolation_ns": 0,
+                "nodes": 0,
+                "max_child_bits": 0,
+                "hits": 0,
+            }
+
+        cold_metrics, warm_metrics = make_metrics(), make_metrics()
+        toom4(x, y, args.cutoff, {}, cold_metrics)
+        toom4(x, y, args.cutoff, warm_seed.copy(), warm_metrics)
+        ax = tuple((x >> (shift * i)) & mask for i in range(4))
+        ay = tuple((y >> (shift * i)) & mask for i in range(4))
+
+        def evaluate(parts: tuple[int, ...], point: int) -> int:
+            return ((parts[3] * point + parts[2]) * point + parts[1]) * point + parts[0]
+
+        top_pairs = [
+            (ax[0], ay[0]),
+            *((evaluate(ax, p), evaluate(ay, p)) for p in _POINTS),
+            (ax[3], ay[3]),
+        ]
+        child_bits = [(abs(u).bit_length(), abs(v).bit_length()) for u, v in top_pairs]
         results.append(
             {
                 "bits": bits,
                 "samples_ns": samples,
                 "medians_ns": {name: statistics.median(values) for name, values in samples.items()},
-                "diagnostics": metrics,
+                "diagnostics": {"cold": cold_metrics, "warm": warm_metrics},
+                "top_child_operand_bits": child_bits,
                 "warm_seed": "low 1/4 child product",
             }
         )

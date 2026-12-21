@@ -28,6 +28,10 @@ def test_interpolation_exact() -> None:
         *(sum(c * p**i for i, c in enumerate(coefficients)) for p in (0, 1, -1, 2, -2, 3)),
         coefficients[-1],
     )
-    assert interpolate(values) == coefficients  # type: ignore[arg-type]
+    assert interpolate(values) == coefficients
     with pytest.raises(ValueError, match="not integral"):
         interpolate((0, 1, 0, 0, 0, 0, 0))
+
+
+def test_tiny_cutoff_terminates() -> None:
+    assert toom4(2**40 - 1, 2**39 - 1, 0) == (2**40 - 1) * (2**39 - 1)
