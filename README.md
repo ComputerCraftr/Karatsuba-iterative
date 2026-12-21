@@ -1,6 +1,6 @@
 # Karatsuba-iterative
 
-This Python implementation multiplies signed integers with Karatsuba and Toom-3. The adaptive engine uses an explicit stack. It can reuse products from earlier calls and from other branches of the same calculation.
+This Python implementation multiplies signed integers with Karatsuba and Toom-3. The recursive and iterative adaptive engines can reuse products from earlier calls and from other branches of the same calculation.
 
 For ordinary independent integers, Python's built-in multiplication was fastest in the [recorded measurements](benchmarks/results/README.md). Use this package to study split selection, reuse and arithmetic work.
 
@@ -30,7 +30,7 @@ assert stats.split_counts[2, 512] == 1
 assert adaptive_multiply_iterative(-y, x, cache) == -(x * y)
 ```
 
-The adaptive engine checks each nonzero root before allocating its stack. The cache stores magnitudes in canonical operand order. The engine restores signs for the result and for negative Toom evaluations. A miss at or below the cutoff uses Python multiplication. The minimum cutoff and the default cache cutoff are both 16 bits.
+Both adaptive engines check each nonzero root before setting up child traversal. The cache stores magnitudes in canonical operand order. The engine restores signs for the result and for negative Toom evaluations. A miss at or below the cutoff uses Python multiplication. The minimum cutoff and the default cache cutoff are both 16 bits.
 
 For adaptive descendants, both operand magnitudes must reach `cache.min_cache_bits` before the engine probes, scores a cached product or writes a result. The default is `min(768, 2 * max(cutoff_bits, 16))` at cache construction. Smaller children still use the same arithmetic cutoff. Skipped lookups do not increment probe counters. Root calls, direct cache operations and Phase 4 block lookups remain eligible at any size. Pass `MemoCache(cutoff_bits=128, min_cache_bits=0)` to admit every child, or choose another nonnegative floor for your workload. The [admission audit](benchmarks/results/admission/README.md) measures cold and warm performance against fixed Karatsuba and the prior adaptive engine.
 
@@ -46,16 +46,20 @@ Cache growth is unbounded. Reuse one cache per workload and use `discard(x, y)`,
 
 | Use case | Entry point |
 | --- | --- |
-| Shared products and adaptive splitting | `adaptive_multiply_iterative` |
+| Per-node adaptive splitting with recursive calls | `adaptive_multiply_recursive` |
+| Per-node adaptive splitting with an explicit stack | `adaptive_multiply_iterative` |
 | Repeated interior blocks that justify an extra search | `phase4_multiply_iterative` |
 | Fixed Karatsuba without caching | `karatsuba_multiply_iterative` or `karatsuba_multiply_recursive` |
 | Fixed Toom-3 with Karatsuba fallback | `toom3_multiply_iterative` or `toom3_multiply_recursive` |
+
+Both adaptive functions accept the same arguments and share `MemoCache` entries. Use `adaptive_multiply_recursive(x, y, cache)` to try the [measured recursive path](benchmarks/results/lean-adaptive/README.md). It checks base cases before setting up recursion. Use the iterative version when Python recursion depth is a concern. Both record split counts and tree depth when given `HybridMultiplicationStats`. Explicit stack counters apply only to the iterative version.
 
 ## Breaking changes from f76f271
 
 | Removed or changed | Migration |
 | --- | --- |
-| `memo_karatsuba_multiply_*`, `adaptive_karatsuba_multiply_*`, `adaptive_multiply_recursive` | Use `adaptive_multiply_iterative(x, y, cache)`. For Karatsuba only, set `toom3_min_bits` above both input lengths. The old fixed memo tree is discontinued. |
+| `memo_karatsuba_multiply_*`, `adaptive_karatsuba_multiply_*` | Use `adaptive_multiply_iterative(x, y, cache)`. For Karatsuba only, set `toom3_min_bits` above both input lengths. The old fixed memo tree is discontinued. |
+| `adaptive_multiply_recursive` | The name now selects the new recursive implementation with the same arguments as `adaptive_multiply_iterative`. Pass optional width hints with `synopsis=`. |
 | `phase4_multiply_recursive` | Use `phase4_multiply_iterative`. Its planner returns a block plan or `None` for adaptive fallback. Optional arguments after stats are keyword-only. |
 | `OneLevelPlanner`, `HybridPlanner`, `PlanningMode`, candidate helpers, plan records and planner constants | Use optional width hints and `toom3_min_bits`. Custom planner injection and forced full search are discontinued for the adaptive engine. |
 | Exhaustive oracles, snapshot replay views and `StructuralCostModel` | Use the baseline revision for historical comparisons. Use `karatsuba_cold_work` for fixed-tree work and `HybridMultiplicationStats` for actual splits. |
