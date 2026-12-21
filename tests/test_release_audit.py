@@ -1,0 +1,40 @@
+"""Check audit inputs and bounded cache instrumentation."""
+
+from benchmarks.release_audit import FifoCache, audit_cases, populate, root_widths, trap_case
+from karatsuba import adaptive_multiply_iterative
+
+
+def test_traps_reconstruct_low_blocks() -> None:
+    """Both asymmetric cases seed actual subranges."""
+    for ratio in (2, 4):
+        x, y, block = trap_case(2048, ratio, 42)
+        width = max(64, (2048 // ratio * 3) // 8)
+        assert block == (x & ((1 << width) - 1), y & ((1 << width) - 1))
+        assert x.bit_length() == 2048
+        assert y.bit_length() == 2048 // ratio
+
+
+def test_saturated_cache_evicts_without_overflow() -> None:
+    """Unrelated products fill the cache and subsequent work evicts entries."""
+    _, x, y, pairs = audit_cases(1024, 42, 8)[-1]
+    cache = FifoCache(128, 8)
+    populate(cache, pairs, direct=True)
+    assert len(cache) == 8
+    assert adaptive_multiply_iterative(x, y, cache) == x * y
+    assert cache.peak <= cache.capacity
+    assert cache.evictions > 0
+    assert cache.exec_probes > 0
+
+
+def test_signed_hits_and_observed_root_split() -> None:
+    """Signed root and child cases use magnitude keys and reveal actual child widths."""
+    x, y, block = trap_case(2048, 1, 42)
+    exact = FifoCache(128, 128)
+    populate(exact, [(x, y)])
+    assert adaptive_multiply_iterative(-x, y, exact) == -x * y
+    assert exact.exec_hits == 1
+    cache = FifoCache(128, 128)
+    populate(cache, [block])
+    cache.trace = True
+    assert adaptive_multiply_iterative(x, -y, cache) == -x * y
+    assert root_widths(x, y, cache.visits)
