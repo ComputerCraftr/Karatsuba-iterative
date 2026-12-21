@@ -1,0 +1,31 @@
+"""Check the behavior of the additional benchmark fixtures."""
+
+import pytest
+
+import karatsuba.adaptive_multiply as engine
+from benchmarks.cache_pressure import CAPACITY, WIDTHS, pressure, trap
+from benchmarks.split_costs import cold, worked
+from karatsuba.splits import choose_split
+
+
+def test_production_and_fifo_have_different_capacity_semantics() -> None:
+    prod = pressure(71, "default", CAPACITY)
+    fifo = pressure(71, "fifo", CAPACITY)
+    assert prod["widths_before"] == fifo["widths_before"] == len(WIDTHS)
+    assert prod["final"] == CAPACITY + 331
+    assert prod["evictions"] == 0
+    assert fifo["final"] == CAPACITY
+    assert fifo["evictions"] == 331
+
+
+@pytest.mark.parametrize(("bits", "shift"), [(2048, 688), (3072, 512), (4096, 512)])
+def test_asymmetric_cached_thirds(bits: int, shift: int) -> None:
+    result = trap(bits, 1024, 71)
+    assert result["root"] == (2, shift)
+    assert result["lure_exec_hits"] == int(bits == 2048)
+
+
+def test_experimental_choices_do_not_change_the_engine() -> None:
+    worked(71, 128)
+    cold(42, 1024, mixed=False)
+    assert vars(engine)["choose_split"] is choose_split
