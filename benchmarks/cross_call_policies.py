@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from benchmarks.compare import portable_command
 from benchmarks.cross_call import ProofCache, computed_keys, make_case, prove
 from karatsuba import MemoCache, adaptive_multiply_iterative, karatsuba_multiply_iterative
 from karatsuba.adaptive_multiply import _combine, _schedule
@@ -123,8 +124,8 @@ def multiply(policy: str, x: int, y: int, cache: MemoCache, *, second: bool = Fa
     return experimental(x, y, cache, policy)
 
 
-def main() -> None:
-    """Run paired trials in deterministic shuffled order and save raw timings."""
+def parse_args() -> argparse.Namespace:
+    """Check that the run can collect timing and proof records."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", required=True)
     parser.add_argument("--revision", required=True)
@@ -132,6 +133,16 @@ def main() -> None:
     parser.add_argument("--trials", type=int, default=15)
     parser.add_argument("--reverse", action="store_true")
     args = parser.parse_args()
+    if not __debug__:
+        parser.error("The separate provenance run requires Python assertions")
+    if args.trials <= 0:
+        parser.error("Use a positive trial count")
+    return args
+
+
+def main() -> None:
+    """Run paired trials in deterministic shuffled order and save raw timings."""
+    args = parse_args()
     rows: list[dict[str, Any]] = []
     for bits in (2048, 4096):
         for cutoff in (128, 1024):
@@ -177,8 +188,10 @@ def main() -> None:
                         assert multiply(policy, x, y, policy_proof) == x * y
                         policy_proof.phase = 2
                         x, y = case.second
+                        assert policy_proof.peek(x, y) is None
                         assert multiply(policy, x, y, policy_proof, second=True) == x * y
                         assert policy_proof.credited <= policy_proof.first_keys
+                        assert policy_proof.plan_credited <= policy_proof.first_keys
                         rows.append(
                             {
                                 "bits": bits,
@@ -209,7 +222,12 @@ def main() -> None:
                 "revision": args.revision,
                 "python": sys.version,
                 "platform": platform.platform(),
-                "command": ["python", "-m", "benchmarks.cross_call_policies", *sys.argv[1:]],
+                "command": [
+                    "python",
+                    "-m",
+                    "benchmarks.cross_call_policies",
+                    *portable_command(sys.argv)[1:],
+                ],
                 "rows": rows,
             },
             indent=2,
