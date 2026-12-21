@@ -19,10 +19,8 @@ from karatsuba.baseline import (
     karatsuba_multiply_iterative,
     karatsuba_multiply_recursive,
     karatsuba_split_inputs,
-    karatsuba_split_inputs_shift_subtract,
     number_base,
     number_base_bit_shift,
-    schoolbook_multiply,
 )
 from karatsuba.block_convolution import (
     BlockSpec,
@@ -135,7 +133,6 @@ __all__ = [
     "karatsuba_multiply_iterative",
     "karatsuba_multiply_recursive",
     "karatsuba_split_inputs",
-    "karatsuba_split_inputs_shift_subtract",
     "memo_karatsuba_multiply_iterative",
     "memo_karatsuba_multiply_recursive",
     "number_base",
@@ -145,7 +142,6 @@ __all__ = [
     "phase4_multiply_recursive",
     "plausible_splits",
     "plausible_toom3_splits",
-    "schoolbook_multiply",
     "slice_limbs",
     "toom3_multiply_iterative",
     "toom3_multiply_recursive",
