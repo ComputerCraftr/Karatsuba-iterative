@@ -3,7 +3,7 @@
 
 from karatsuba.memo_cache import MemoCache
 from karatsuba.planner import PlannerCacheSynopsis
-from karatsuba.splits import _candidates, choose_split
+from karatsuba.splits import choose_split
 
 
 def test_empty_hints_use_conventional_splits() -> None:
@@ -19,7 +19,11 @@ def test_stale_hint_does_not_select_uncached_split() -> None:
     cache = MemoCache()
     x = (1 << 1535) + 123
     y = (1 << 1534) + 456
+    cache.insert(123, 456, 123 * 456, 10000)
     hints = PlannerCacheSynopsis((640,))
+    cache.discard(-456, 123)
+    assert cache.total_retained_bytes == 0
+    assert cache.peek(123, 456) is None
     assert choose_split(x, y, cache, hints, 2048) == (2, 768)
 
 
@@ -34,5 +38,11 @@ def test_cached_low_parts_can_change_split() -> None:
 
 
 def test_toom_high_chunk_candidate() -> None:
-    """Include legal Toom splits exposing a high chunk."""
-    assert (3, 640) in _candidates((256,), 96, 96, legal_toom=True)
+    # Split a 1,536-bit operand into 544, 544 and 448 bits.
+    x = (1 << 1535) + (1 << 1070) + 5
+    y = (1 << 1534) + (1 << 1060) + 7
+    a, b = x >> 1088, y >> 1088
+    cache = MemoCache()
+    cache.insert(a, b, a * b, 10000)
+    hints = PlannerCacheSynopsis.build_from_cache(cache)
+    assert choose_split(x, y, cache, hints, 512) == (3, 544)

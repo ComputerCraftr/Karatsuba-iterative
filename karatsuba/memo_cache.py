@@ -114,6 +114,12 @@ class MemoCache:
         existing.last_access_epoch = self.access_epoch
         return existing
 
+    def discard(self, x: int, y: int) -> None:
+        """Evict a single product, leaving any caller-owned width hints intact."""
+        entry = self._entries.pop(canonical_pair(abs(x), abs(y)), None)
+        if entry is not None:
+            self.total_retained_bytes -= entry.estimated_retained_bytes
+
     def clear_entries(self) -> None:
         """Discard entries without resetting probe counts."""
         self._entries.clear()

@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 # A zero operation visits a child. Positive operations combine its children.
 _VISIT, _NEGATE, _K2, _T3 = 0, -1, 2, 3
-_MIN_SEARCH_BITS = 256
+_MIN_SEARCH_BITS = 768
 type _Frame = tuple[int, int, int, int]
 type _Value = tuple[int, int]
 
@@ -86,6 +86,9 @@ def adaptive_multiply_iterative(  # noqa: C901, PLR0913, PLR0912, PLR0915 -- sin
     stack: list[_Frame] = [(_VISIT, abs(multiplicand), abs(multiplier), 1)]
     values: list[_Value] = []
     while stack:
+        if stats is not None:
+            stats.max_frame_stack_size = max(stats.max_frame_stack_size, len(stack))
+            stats.max_val_stack_size = max(stats.max_val_stack_size, len(values))
         op, x, y, arg = stack.pop()
         if op == _NEGATE:
             value, work = values.pop()
@@ -107,7 +110,7 @@ def adaptive_multiply_iterative(  # noqa: C901, PLR0913, PLR0912, PLR0915 -- sin
                     synopsis = PlannerCacheSynopsis.recent(cache)
                 hints = synopsis if bx >= _MIN_SEARCH_BITS and by >= _MIN_SEARCH_BITS else None
                 start = perf_counter_ns() if stats is not None else 0
-                kind, shift = choose_split(x, y, cache, hints, toom3_min_bits)
+                kind, shift = choose_split(x, y, cache, hints, toom3_min_bits, stats=stats)
                 if stats is not None:
                     stats.planner_time_ns += perf_counter_ns() - start
                     stats.splits += 1
