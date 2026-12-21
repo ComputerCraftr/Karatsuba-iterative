@@ -30,7 +30,9 @@ assert stats.split_counts[2, 512] == 1
 assert adaptive_multiply_iterative(-y, x, cache) == -(x * y)
 ```
 
-Each frame checks the exact product first. The cache stores magnitudes in canonical operand order. The engine restores signs for the result and for negative Toom evaluations. A miss at or below the cutoff uses Python multiplication. The minimum cutoff and the default cache cutoff are both 16 bits.
+The adaptive engine checks each nonzero root before allocating its stack. The cache stores magnitudes in canonical operand order. The engine restores signs for the result and for negative Toom evaluations. A miss at or below the cutoff uses Python multiplication. The minimum cutoff and the default cache cutoff are both 16 bits.
+
+For adaptive descendants, both operand magnitudes must reach `cache.min_cache_bits` before the engine probes, scores a cached product or writes a result. The default is `min(768, 2 * max(cutoff_bits, 16))` at cache construction. Smaller children still use the same arithmetic cutoff. Skipped lookups do not increment probe counters. Root calls, direct cache operations and Phase 4 block lookups remain eligible at any size. Pass `MemoCache(cutoff_bits=128, min_cache_bits=0)` to admit every child, or choose another nonnegative floor for your workload. The [admission audit](benchmarks/results/admission/README.md) measures cold and warm performance against fixed Karatsuba and the prior adaptive engine.
 
 For larger inputs, the engine uses a mask and shifts to split each operand into two or three parts. It defaults to a midpoint Karatsuba split, or balanced Toom-3 when both operands have at least 512 bits and the split is legal. Set `toom3_min_bits` to change that threshold.
 
