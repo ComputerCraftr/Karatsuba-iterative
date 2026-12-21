@@ -17,12 +17,13 @@ _MAX_WIDTHS = 3
 
 
 def _cost(kind: int, shift: int, max_bits: int) -> tuple[float, float, float]:
-    exponent = 1.585 if kind == _KARATSUBA else 1.465
-    chunk = max(shift, max_bits - shift * (kind - 1))
-    low = (shift / _LIMB_BITS) ** exponent
-    high = (chunk / _LIMB_BITS) ** exponent
-    total = low + 2 * high if kind == _KARATSUBA else 5 * high
-    return total, low, high
+    # Both algorithms send children to the same mixed engine. Use a common
+    # exponent between log2(3) and log3(5) so their costs stay comparable.
+    low = (shift / _LIMB_BITS) ** 1.5
+    high = ((max_bits - shift * (kind - 1)) / _LIMB_BITS) ** 1.5
+    # At Toom's three interior evaluation points, allow for interpolation.
+    interior = max(low, high) * (1 if kind == _KARATSUBA else 3.1)
+    return low + high + interior, low, high
 
 
 def _candidates(

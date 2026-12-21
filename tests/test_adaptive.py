@@ -94,3 +94,17 @@ def test_thresholds_and_partial_limb_inputs() -> None:
         assert stats.splits == sum(stats.split_counts.values())
         assert (stats.splits > 0) == (size > 128)
         assert (stats.toom3_nodes > 0) == (size >= 512)
+
+
+def test_default_search_switches_from_toom_to_cached_halves() -> None:
+    rng = random.Random(1001)
+    a, b = (rng.getrandbits(512) | (1 << 511) for _ in range(2))
+    x, y = (1 << 1023) + a, (1 << 1023) + b
+    cache = MemoCache(cutoff_bits=128)
+    adaptive_multiply_iterative(a, b, cache)
+    stats = HybridMultiplicationStats()
+    assert adaptive_multiply_iterative(x, y, cache, stats) == x * y
+    assert stats.split_counts[2, 512] == 1
+    assert stats.adaptive_plans_selected >= 1
+    assert cache.plan_hits > 0
+    assert cache.exec_hits > 0
