@@ -1,36 +1,75 @@
 # Karatsuba-iterative
 
-An optimized iterative implementation of the Karatsuba multiplication algorithm in Python.
+This Python implementation multiplies signed integers with Karatsuba and Toom-3. The adaptive engine uses an explicit stack. It can reuse products from earlier calls and from other branches of the same calculation.
+
+For ordinary independent integers, Python's built-in multiplication was fastest in the [recorded measurements](benchmarks/results/README.md). Use this package to study split selection, reuse and arithmetic work.
 
 ## Setup
 
-Create a virtual environment and install development dependencies (`pytest`, `pytest-benchmark`):
+Use Python 3.14. The checked environment uses Python 3.14.10, mypy 2.5.0 and Ruff 0.17.8.
 
-```bash
-python3 -m venv .venv
+```sh
+python3.14 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements-dev.txt
+python -m pip install -r requirements-dev.txt
 ```
 
-## Running Tests
+## Reuse a product
 
-Run the unit test suite:
+```python
+from karatsuba import HybridMultiplicationStats, MemoCache, adaptive_multiply_iterative
 
-```bash
-pytest tests/ -v
+cache = MemoCache(cutoff_bits=128)
+a, b = (1 << 511) + 3, (1 << 511) + 7
+adaptive_multiply_iterative(a, b, cache)
+
+x, y = (1 << 1023) + a, (1 << 1023) + b
+stats = HybridMultiplicationStats()
+assert adaptive_multiply_iterative(x, y, cache, stats) == x * y
+assert stats.split_counts[2, 512] == 1
+assert adaptive_multiply_iterative(-y, x, cache) == -(x * y)
 ```
 
-## Running Benchmarks
+Each frame checks the exact product first. The cache stores magnitudes in canonical operand order. The engine restores signs for the result and for negative Toom evaluations. A miss at or below the cutoff uses Python multiplication. The minimum cutoff and the default cache cutoff are both 16 bits.
 
-Run routine performance benchmarks comparing iterative, recursive, schoolbook (up to 2048 bits), and native Python multiplication:
+For larger inputs, the engine uses a mask and shifts to split each operand into two or three parts. It defaults to a midpoint Karatsuba split, or balanced Toom-3 when both operands have at least 512 bits and the split is legal. Set `toom3_min_bits` to change that threshold.
 
-```bash
-pytest benchmarks/ --benchmark-only -m "not slow"
+When both operands have at least 768 bits, the planner can try up to three hinted widths and their corresponding high and low splits. It verifies the actual subproducts, credits hits at the conventional split too, and changes the split only for lower estimated work. All children repeat the same decision process. The work estimate is a heuristic.
+
+By default, hints come from the four most recent insertions at the start of a nontrivial call. For a batch with many preloaded entries, build `PlannerCacheSynopsis.build_from_cache(cache)` and pass it as `synopsis=`. This ranks widths across the whole cache. Rebuild it to include new widths. A stale hint cannot supply a product. Exact lookups always see the current cache.
+
+Cache growth is unbounded. Reuse one cache per workload and use `discard(x, y)`, `clear_entries()` or `reset_all()` to release entries. Pass `enabled=False` to measure without reuse.
+
+## Choose an engine
+
+| Use case | Entry point |
+| --- | --- |
+| Shared products and adaptive splitting | `adaptive_multiply_iterative` |
+| Repeated interior blocks that justify an extra search | `phase4_multiply_iterative` |
+| Fixed Karatsuba without caching | `karatsuba_multiply_iterative` or `karatsuba_multiply_recursive` |
+| Fixed Toom-3 with Karatsuba fallback | `toom3_multiply_iterative` or `toom3_multiply_recursive` |
+
+## Breaking changes from f76f271
+
+| Removed or changed | Migration |
+| --- | --- |
+| `memo_karatsuba_multiply_*`, `adaptive_karatsuba_multiply_*`, `adaptive_multiply_recursive` | Use `adaptive_multiply_iterative(x, y, cache)`. For Karatsuba only, set `toom3_min_bits` above both input lengths. The old fixed memo tree is discontinued. |
+| `phase4_multiply_recursive` | Use `phase4_multiply_iterative`. Its planner returns a block plan or `None` for adaptive fallback. Optional arguments after stats are keyword-only. |
+| `OneLevelPlanner`, `HybridPlanner`, `PlanningMode`, candidate helpers, plan records and planner constants | Use optional width hints and `toom3_min_bits`. Custom planner injection and forced full search are discontinued for the adaptive engine. |
+| Exhaustive oracles, snapshot replay views and `StructuralCostModel` | Use the baseline revision for historical comparisons. Use `karatsuba_cold_work` for fixed-tree work and `HybridMultiplicationStats` for actual splits. |
+| `SubrangeFingerprintIndex`, fingerprint helpers and cached operand references | Use `SubrangeIndex.discover_matches` and read `match.value`. The result cap is `max_matches`. |
+| `schoolbook_multiply` and `karatsuba_split_inputs_shift_subtract` | Use Python multiplication and `karatsuba_split_inputs`. |
+| Cache options and width hints | Pass `enabled` and `is_plan_probe` by keyword. A synopsis now stores individual widths only. |
+
+## Verification
+
+```sh
+python -m mypy --strict karatsuba tests benchmarks
+ruff check .
+ruff format --check .
+python -m pytest tests
+python -m pytest benchmarks --benchmark-only
+python -m benchmarks.diagnostics
 ```
 
-To include the slow 4096-bit schoolbook benchmark:
-
-```bash
-pytest benchmarks/ --benchmark-only
-```
-
+Ruff enables all stable rules with documented exclusions for formatter conflicts and test conventions. The benchmarks run separately from the default pytest suite. See the [benchmark report and raw samples](benchmarks/results/README.md) for inputs, timing boundaries and reproduction commands.
