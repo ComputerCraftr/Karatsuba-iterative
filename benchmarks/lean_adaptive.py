@@ -176,6 +176,8 @@ def main() -> None:
     path = Path(args.output)
     if path.exists():
         raise FileExistsError(path)
+    command = portable_command(sys.argv)
+    command[0] = "benchmarks/lean_adaptive.py"
     rows = [
         run_case(case, cutoff, seed, args.trials, reverse=args.reverse)
         for bits in (2048, 4096, 8192)
@@ -190,7 +192,7 @@ def main() -> None:
                 "baseline_revision": "851d768",
                 "python": sys.version,
                 "platform": platform.platform(),
-                "command": portable_command(sys.argv),
+                "command": command,
                 "rows": rows,
             },
             indent=2,
