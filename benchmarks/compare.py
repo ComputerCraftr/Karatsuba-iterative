@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import platform
 import random
 import statistics
@@ -91,6 +90,17 @@ def calculate(name: str, x: int, y: int, cache: k.MemoCache, cutoff: int) -> int
     raise ValueError(name)
 
 
+def portable_command(argv: list[str]) -> list[str]:
+    """Retain measurement flags without publishing caller or checkout paths."""
+    command = ["benchmarks/compare.py", *argv[1:]]
+    for index, arg in enumerate(command):
+        if arg == "--output":
+            command[index + 1] = Path(command[index + 1]).name
+        elif arg.startswith("--output="):
+            command[index] = "--output=" + Path(arg.split("=", 1)[1]).name
+    return command
+
+
 def main() -> None:
     """Run the matrix and write raw samples."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -153,8 +163,7 @@ def main() -> None:
         "python": sys.version,
         "platform": platform.platform(),
         "processor": platform.processor(),
-        "command": sys.argv,
-        "pythonpath": os.environ.get("PYTHONPATH"),
+        "command": portable_command(sys.argv),
         "cutoff_bits": args.cutoff,
         "rows": rows,
     }

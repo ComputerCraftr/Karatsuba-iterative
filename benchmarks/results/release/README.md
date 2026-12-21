@@ -14,7 +14,7 @@ The measured benchmark revision is `0ccbb0811a70a9914819108e23300fde5ce69c17`. T
 | Integration lead | [Cache and dispatch experiments](../../ablations.py), verification and all timing runs |
 | Planner agent | [Standalone Toom-4 and interpolation tests](../../toom4.py) |
 
-Run from the repository root with the pinned development environment active. The driver needs the two historical Git objects, Git, Python, tar, flock, and optionally taskset for CPU affinity. It refuses an occupied lock, a detected Python benchmark or nonempty output directory.
+Run from the repository root with the pinned development environment active. The driver needs the two historical Git objects, Git, Python, tar, flock, pgrep, and optionally taskset for CPU affinity. It refuses an occupied lock, a detected Python benchmark or nonempty output directory.
 
 ```sh
 source .venv/bin/activate

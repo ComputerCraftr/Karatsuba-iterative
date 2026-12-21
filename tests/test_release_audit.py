@@ -1,5 +1,6 @@
 """Check audit inputs and bounded cache instrumentation."""
 
+from benchmarks.compare import portable_command
 from benchmarks.release_audit import (
     FifoCache,
     audit_cases,
@@ -63,3 +64,17 @@ def test_traps_keep_midpoint_and_reuse_real_half() -> None:
             assert record["root_split"] == (2, y.bit_length() // 2)
             if name == "warm-nonroot-signed":
                 assert record["exec_hits"] > 0
+
+
+def test_portable_command() -> None:
+    expected = ["benchmarks/compare.py", "--runs", "9"]
+    args = ["scratch/driver.py", "--runs", "9"]
+    assert portable_command([*args, "--output", "scratch/out.json"]) == [
+        *expected,
+        "--output",
+        "out.json",
+    ]
+    assert portable_command([*args, "--output=scratch/out.json"]) == [
+        *expected,
+        "--output=out.json",
+    ]
