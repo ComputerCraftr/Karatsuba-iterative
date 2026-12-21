@@ -43,7 +43,7 @@ def cold_cache(mode: str) -> MemoCache:
         return AdmissionCache(_CUTOFF, None)
     if mode == "floor":
         return Floor(_CUTOFF, 2 * _CUTOFF)
-    return MemoCache(_CUTOFF, enabled=mode not in {"disabled", "minimal"})
+    return MemoCache(_CUTOFF, min_cache_bits=0, enabled=mode not in {"disabled", "minimal"})
 
 
 def _midpoint(

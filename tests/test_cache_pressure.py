@@ -13,10 +13,13 @@ def test_production_and_fifo_have_different_capacity_semantics() -> None:
     prod = pressure(71, "default", CAPACITY)
     fifo = pressure(71, "fifo", CAPACITY)
     assert prod["widths_before"] == fifo["widths_before"] == len(WIDTHS)
-    assert prod["final"] == CAPACITY + 331
+    writes = prod["execution_probes"]
+    assert isinstance(writes, int)
+    assert 0 < writes < 331
+    assert prod["final"] == CAPACITY + writes
     assert prod["evictions"] == 0
     assert fifo["final"] == CAPACITY
-    assert fifo["evictions"] == 331
+    assert fifo["evictions"] == fifo["execution_probes"] == writes
 
 
 @pytest.mark.parametrize(("bits", "shift"), [(2048, 688), (3072, 512), (4096, 512)])

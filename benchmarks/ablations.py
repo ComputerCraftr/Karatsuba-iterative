@@ -28,7 +28,7 @@ class AdmissionCache(MemoCache):
 
     def __init__(self, cutoff: int, floor: int | None) -> None:
         """Use None for read-only and zero for the unrestricted control."""
-        super().__init__(cutoff)
+        super().__init__(cutoff, min_cache_bits=0)
         self.floor = floor
 
     def insert(self, x: int, y: int, product: int, recompute_work: int) -> MemoEntry:

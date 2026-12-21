@@ -84,6 +84,8 @@ def choose_split(  # noqa: PLR0913, C901 -- score one bounded set per node
     probes: dict[tuple[int, int], MemoEntry | None] = {}
 
     def probe(a: int, b: int) -> MemoEntry | None:
+        if a.bit_length() < cache.min_cache_bits or b.bit_length() < cache.min_cache_bits:
+            return None
         key = (a, b) if a <= b else (b, a)
         if key not in probes:
             probes[key] = cache.get(a, b, is_plan_probe=True)

@@ -72,6 +72,7 @@ def adaptive_multiply_iterative(  # noqa: C901, PLR0913, PLR0912, PLR0915 -- sin
     if not multiplicand or not multiplier:
         return 0
     cutoff = max(cache.cutoff_bits, number_base_bit_shift)
+    floor = cache.min_cache_bits
     stack: list[_Frame] = [(_VISIT, abs(multiplicand), abs(multiplier), 1)]
     values: list[_Value] = []
     while stack:
@@ -85,15 +86,21 @@ def adaptive_multiply_iterative(  # noqa: C901, PLR0913, PLR0912, PLR0915 -- sin
             continue
         if op != _VISIT:
             value, work = _combine(values, op, arg)
+            # Only the root combine has no pending parent.
+            admit = cache.enabled and (
+                not stack or (x.bit_length() >= floor and y.bit_length() >= floor)
+            )
         else:
             if stats is not None:
                 stats.eval_nodes += 1
                 stats.max_tree_depth = max(stats.max_tree_depth, arg)
-            entry = cache.get(x, y)
-            if entry is not None:
-                values.append((entry.product, entry.recompute_work))
-                continue
             bx, by = x.bit_length(), y.bit_length()
+            admit = cache.enabled and (arg == 1 or (bx >= floor and by >= floor))
+            if admit:
+                entry = cache.get(x, y)
+                if entry is not None:
+                    values.append((entry.product, entry.recompute_work))
+                    continue
             if bx > cutoff and by > cutoff:
                 if arg == 1 and synopsis is None and len(cache):
                     synopsis = PlannerCacheSynopsis.recent(cache)
@@ -122,7 +129,7 @@ def adaptive_multiply_iterative(  # noqa: C901, PLR0913, PLR0912, PLR0915 -- sin
             if stats is not None:
                 stats.base_multiplications += 1
                 stats.base_limb_products += work
-        if cache.enabled:
+        if admit:
             cache.insert(x, y, value, work)
         values.append((value, work))
     product = values[0][0]

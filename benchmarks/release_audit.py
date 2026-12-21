@@ -176,7 +176,13 @@ def run_case(  # noqa: PLR0913, PLR0917
     root_split = next(iter(split_counts), None)
     observed = root_widths(x, y, cache.visits)
     if root_split is not None:
-        assert root_split[1] in observed
+        # The first *probe* only captures the low child when that child is admitted.
+        mask = (1 << root_split[1]) - 1
+        low_bits = min((abs(x) & mask).bit_length(), (abs(y) & mask).bit_length())
+        if low_bits >= getattr(cache, "min_cache_bits", 0):
+            assert root_split[1] in observed
+        else:
+            observed = []
     if saturated:
         assert before == len(pairs)
         assert cache.peak <= capacity

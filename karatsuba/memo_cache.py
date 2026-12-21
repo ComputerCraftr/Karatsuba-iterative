@@ -32,10 +32,16 @@ def canonical_pair(x: int, y: int) -> tuple[int, int]:
 class MemoCache:
     """Cache exact unsigned products, separating execution hits from planning."""
 
-    def __init__(self, cutoff_bits: int = 16, *, enabled: bool = True) -> None:
+    def __init__(
+        self, cutoff_bits: int = 16, *, enabled: bool = True, min_cache_bits: int | None = None
+    ) -> None:
         """Start with no entries or recorded accesses."""
         self.cutoff_bits: int = cutoff_bits
         self.enabled: bool = enabled
+        self.min_cache_bits = 2 * max(cutoff_bits, 16) if min_cache_bits is None else min_cache_bits
+        if self.min_cache_bits < 0:
+            message = "min_cache_bits must be nonnegative"
+            raise ValueError(message)
         self._entries: dict[tuple[int, int], MemoEntry] = {}
         self.exec_probes: int = 0
         self.exec_hits: int = 0
