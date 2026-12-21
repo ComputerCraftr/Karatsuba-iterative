@@ -2,6 +2,7 @@
 """Fixed and cache-aware integer multiplication."""
 
 from karatsuba.adaptive_multiply import adaptive_multiply_iterative
+from karatsuba.adaptive_recursive import adaptive_multiply_recursive
 from karatsuba.baseline import (
     DEFAULT_CUTOFF_BITS,
     KaratsubaStats,
@@ -41,6 +42,7 @@ __all__ = [
     "PlannerCacheSynopsis",
     "SubrangeIndex",
     "adaptive_multiply_iterative",
+    "adaptive_multiply_recursive",
     "canonical_pair",
     "estimate_cold_work_from_bits",
     "execute_block_convolution",
