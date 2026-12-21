@@ -39,7 +39,7 @@ def _record_split(
         stats.split_counts[kind, shift] = stats.split_counts.get((kind, shift), 0) + 1
 
 
-def adaptive_multiply_recursive(  # noqa: PLR0913, C901, PLR0915
+def adaptive_multiply_recursive(  # noqa: PLR0913
     multiplicand: int,
     multiplier: int,
     cache: MemoCache,
@@ -73,6 +73,20 @@ def adaptive_multiply_recursive(  # noqa: PLR0913, C901, PLR0915
         if cache.enabled:
             cache.insert(x, y, abs(result), work)
         return result
+    result = _multiply_nonbase(x, y, cache, stats, synopsis, toom3_min_bits, cutoff)
+    return -result if (multiplicand < 0) != (multiplier < 0) else result
+
+
+def _multiply_nonbase(  # noqa: C901, PLR0913, PLR0915, PLR0917 -- share state across child calls
+    x: int,
+    y: int,
+    cache: MemoCache,
+    stats: KaratsubaStats | None,
+    synopsis: PlannerCacheSynopsis | None,
+    toom3_min_bits: int,
+    cutoff: int,
+) -> int:
+    """Set up shared recursive state only after the root checks have missed."""
     if synopsis is None and len(cache):
         synopsis = PlannerCacheSynopsis.recent(cache)
     floor = cache.min_cache_bits
@@ -128,5 +142,4 @@ def adaptive_multiply_recursive(  # noqa: PLR0913, C901, PLR0915
             cache.insert(a, b, product, work)
         return product, work
 
-    result, _ = recurse(x, y, 1, recurse)
-    return -result if (multiplicand < 0) != (multiplier < 0) else result
+    return recurse(x, y, 1, recurse)[0]

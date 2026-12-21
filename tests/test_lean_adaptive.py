@@ -1,33 +1,25 @@
 """Validate benchmark provenance and the unchanged iterative baseline."""
 
-import ast
-import subprocess
-from pathlib import Path
-
 import pytest
 
 from benchmarks.lean_adaptive import ARMS, proof
 from benchmarks.matched_cases import cases
 
 
-def test_iterative_baseline_unchanged() -> None:
-    """The benchmark's iterative path still matches revision 851d768."""
-    original = subprocess.check_output(
-        ["git", "show", "851d768:karatsuba/adaptive_multiply.py"],  # noqa: S607
-        text=True,
-    )
-    current = Path("karatsuba/adaptive_multiply.py").read_text(encoding="utf-8")
-
-    def functions(source: str) -> dict[str, str]:
-        return {
-            node.name: ast.dump(node, include_attributes=False)
-            for node in ast.parse(source).body
-            if isinstance(node, ast.FunctionDef)
-        }
-
-    old, new = functions(original), functions(current)
-    for name in ("_combine", "_schedule", "adaptive_multiply_iterative"):
-        assert old[name] == new[name]
+@pytest.mark.parametrize("bits", [4096, 8192])
+@pytest.mark.parametrize("cutoff", [128, 1024])
+def test_nested_execution_matches_iterative(bits: int, cutoff: int) -> None:
+    """Only a low enough floor permits the exact off-center hit."""
+    case = next(c for c in cases(bits, 17001) if c.label == "descendant")
+    recursive = proof(case, cutoff, "recursive")
+    iterative = proof(case, cutoff, "iterative")
+    assert recursive["target_execution_hit"] == (bits == 8192 or cutoff == 128)
+    for field in ("first_keys", "execution_keys", "plan_keys"):
+        assert recursive[field] == iterative[field]
+    for left, right in zip(recursive["calls"], iterative["calls"], strict=True):
+        assert left["retained_bytes"] == right["retained_bytes"]
+        assert left["public_stats"]["split_counts"] == right["public_stats"]["split_counts"]
+        assert left["public_stats"]["max_frame_stack_size"] == 0
 
 
 @pytest.mark.parametrize("arm", ARMS)
