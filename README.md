@@ -77,3 +77,5 @@ python -m benchmarks.diagnostics
 Ruff enables all stable rules with documented exclusions for formatter conflicts and test conventions. The benchmarks run separately from the default pytest suite. See the [benchmark report and raw samples](benchmarks/results/README.md) for inputs, timing boundaries and reproduction commands.
 
 See the [release audit and Toom-4 measurements](benchmarks/results/release/README.md) for the pinned cold comparison, bounded cache experiments and experimental dispatch results.
+
+The [cross-call audit](benchmarks/results/cross-call/README.md) measures two distinct multiplications starting with an empty cache and verifies which products the second call actually reused.
