@@ -1,5 +1,7 @@
 # Release audit and higher Toom measurements
 
+See the [supplemental measurements](supplement.md) for the unbounded production cache sweep, attribution of cold overhead and stronger asymmetric traps.
+
 **Keep the fixed paths and leave dispatch unchanged.** The adaptive engine improved on the previous adaptive implementation but still took several times as long as fixed Karatsuba on many cold inputs. The cold shortcuts that closed this gap dropped products that subsequent calls could reuse. Toom-4 never beat the fastest existing path in this sweep.
 
 ## Reproduce on VoidPC
