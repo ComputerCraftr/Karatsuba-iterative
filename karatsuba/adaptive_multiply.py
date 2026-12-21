@@ -71,9 +71,18 @@ def adaptive_multiply_iterative(  # noqa: C901, PLR0913, PLR0912, PLR0915 -- sin
     """Multiply signed integers, consulting the shared cache at each child."""
     if not multiplicand or not multiplier:
         return 0
+    root_x, root_y = abs(multiplicand), abs(multiplier)
+    if cache.enabled:
+        root = cache.get(root_x, root_y)
+        if root is not None:
+            if stats is not None:
+                stats.eval_nodes += 1
+                stats.max_tree_depth = max(stats.max_tree_depth, 1)
+                stats.max_frame_stack_size = max(stats.max_frame_stack_size, 1)
+            return -root.product if (multiplicand < 0) != (multiplier < 0) else root.product
     cutoff = max(cache.cutoff_bits, number_base_bit_shift)
     floor = cache.min_cache_bits
-    stack: list[_Frame] = [(_VISIT, abs(multiplicand), abs(multiplier), 1)]
+    stack: list[_Frame] = [(_VISIT, root_x, root_y, 1)]
     values: list[_Value] = []
     while stack:
         if stats is not None:
@@ -96,7 +105,7 @@ def adaptive_multiply_iterative(  # noqa: C901, PLR0913, PLR0912, PLR0915 -- sin
                 stats.max_tree_depth = max(stats.max_tree_depth, arg)
             bx, by = x.bit_length(), y.bit_length()
             admit = cache.enabled and (arg == 1 or (bx >= floor and by >= floor))
-            if admit:
+            if arg != 1 and admit:
                 entry = cache.get(x, y)
                 if entry is not None:
                     values.append((entry.product, entry.recompute_work))

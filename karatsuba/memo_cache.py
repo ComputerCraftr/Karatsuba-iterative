@@ -38,7 +38,9 @@ class MemoCache:
         """Start with no entries or recorded accesses."""
         self.cutoff_bits: int = cutoff_bits
         self.enabled: bool = enabled
-        self.min_cache_bits = 2 * max(cutoff_bits, 16) if min_cache_bits is None else min_cache_bits
+        if min_cache_bits is None:
+            min_cache_bits = min(768, 2 * max(cutoff_bits, 16))
+        self.min_cache_bits = min_cache_bits
         if self.min_cache_bits < 0:
             message = "min_cache_bits must be nonnegative"
             raise ValueError(message)

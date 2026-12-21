@@ -38,6 +38,7 @@ class SpyCache(MemoCache):
 def test_floor_configuration() -> None:
     assert MemoCache(cutoff_bits=8).min_cache_bits == 32
     assert MemoCache(cutoff_bits=80).min_cache_bits == 160
+    assert MemoCache(cutoff_bits=1024).min_cache_bits == 768
     assert MemoCache(cutoff_bits=80, min_cache_bits=0).min_cache_bits == 0
     assert MemoCache(cutoff_bits=80, min_cache_bits=50).min_cache_bits == 50
 
