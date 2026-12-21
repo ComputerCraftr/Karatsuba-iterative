@@ -12,6 +12,10 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 import karatsuba as k
 from benchmarks import workload_generators as workloads
@@ -21,7 +25,7 @@ SIZES = (128, 256, 512, 1024, 1536, 2048, 4096, 8192)
 
 def cases(bits: int, seed: int) -> list[tuple[str, int, int, list[tuple[int, int]]]]:
     """Build deterministic cold and warm operands."""
-    rng = random.Random(seed)  # noqa: S311
+    rng = random.Random(seed)
     result: list[tuple[str, int, int, list[tuple[int, int]]]] = []
     for ratio in (1, 2, 4):
         result.append(  # noqa: PERF401
@@ -37,7 +41,9 @@ def cases(bits: int, seed: int) -> list[tuple[str, int, int, list[tuple[int, int
     pairs = workloads.generate_workload_c_repeated_a_random_b(2, bits, seed)
     result.append(("warm-one-operand", *pairs[1], [pairs[0]]))
     pairs = workloads.generate_workload_d_aligned_low_subtree(2, bits, bits // 2, seed)
-    result.append(("warm-aligned-low", *pairs[1], [pairs[0]]))
+    mask = (1 << (bits // 2)) - 1
+    block = (pairs[1][0] & mask, pairs[1][1] & mask)
+    result.append(("warm-aligned-low", *pairs[1], [block]))
     for label, generator in (
         ("low", workloads.generate_workload_off_midpoint_lsb),
         ("high", workloads.generate_workload_off_midpoint_msb),
@@ -47,9 +53,7 @@ def cases(bits: int, seed: int) -> list[tuple[str, int, int, list[tuple[int, int
     unrelated = workloads.generate_workload_a_independent_random(2, bits, seed + 99)
     result.append(("warm-no-match", *unrelated[0], [unrelated[1]]))
     # Seed two independent interior blocks using both halves of the operands.
-    pairs = workloads.generate_workload_d_aligned_low_subtree(
-        1, bits, bits // 2, seed + 17
-    )
+    pairs = workloads.generate_workload_d_aligned_low_subtree(1, bits, bits // 2, seed + 17)
     x, y = pairs[0]
     q = bits // 4
     mask = (1 << q) - 1
@@ -75,12 +79,15 @@ def calculate(name: str, x: int, y: int, cache: k.MemoCache, cutoff: int) -> int
         return k.karatsuba_multiply_iterative(x, y, cutoff_bits=cutoff)
     if name == "toom":
         return k.toom3_multiply_iterative(x, y, cutoff_bits=cutoff)
-    if name == "memo":
-        return k.memo_karatsuba_multiply_iterative(x, y, cache)
     if name == "adaptive":
-        return k.adaptive_multiply_iterative(x, y, cache)
-    if name == "phase4":
-        return k.phase4_multiply_iterative(x, y, cache)
+        synopsis = (
+            k.PlannerCacheSynopsis.build_from_cache(cache) if cache.peek(x, y) is None else None
+        )
+        return k.adaptive_multiply_iterative(x, y, cache, synopsis=synopsis)
+    legacy = {"memo": "memo_karatsuba_multiply_iterative", "phase4": "phase4_multiply_iterative"}
+    if name in legacy:
+        engine = cast("Callable[[int, int, k.MemoCache], int]", getattr(k, legacy[name]))
+        return engine(x, y, cache)
     raise ValueError(name)
 
 
@@ -89,9 +96,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True)
     parser.add_argument("--sizes", type=int, nargs="+", default=list(SIZES))
-    parser.add_argument(
-        "--seeds", type=int, nargs="+", default=[42, 84, 123, 1001, 1002]
-    )
+    parser.add_argument("--seeds", type=int, nargs="+", default=[42, 84, 123, 1001, 1002])
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--cutoff", type=int, default=128)
     parser.add_argument("--revision", default=None)
@@ -108,7 +113,7 @@ def main() -> None:
                 ["git", "rev-parse", "HEAD"],  # noqa: S607 cwd=Path(k.__file__).parent, text=True
             ).strip()
         )
-    except (subprocess.SubprocessError, OSError):
+    except subprocess.SubprocessError, OSError:
         revision = "unknown"
     rows = []
     for bits in args.sizes:
