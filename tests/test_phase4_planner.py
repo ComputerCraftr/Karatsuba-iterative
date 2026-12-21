@@ -5,7 +5,7 @@ from karatsuba import (
     MemoCache,
     Phase4MultiplicationStats,
     Phase4Planner,
-    SubrangeFingerprintIndex,
+    SubrangeIndex,
     karatsuba_cold_work,
     phase4_multiply_iterative,
 )
@@ -66,7 +66,7 @@ def test_phase4_discovers_multiple_interior_subproducts() -> None:
     x = val_p + (val_a << 16) + (val_b << 528) + (val_s << 1040)
     y = val_q + (val_c << 16) + (val_d << 528) + (val_t << 1040)
 
-    index = SubrangeFingerprintIndex(cache)
+    index = SubrangeIndex(cache)
     x_matches = index.discover_matches(x)
     y_matches = index.discover_matches(y)
 

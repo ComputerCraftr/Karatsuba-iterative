@@ -25,7 +25,7 @@ from karatsuba.phase4_multiply import phase4_multiply_iterative
 from karatsuba.phase4_planner import BlockConvolutionPlan, Phase4Planner
 from karatsuba.phase4_stats import Phase4MultiplicationStats
 from karatsuba.planner import PlannerCacheSynopsis
-from karatsuba.subrange_index import SubrangeFingerprintIndex
+from karatsuba.subrange_index import SubrangeIndex
 from karatsuba.toom3 import is_toom3_eligible, toom3_multiply_iterative, toom3_multiply_recursive
 
 __all__ = [
@@ -39,7 +39,7 @@ __all__ = [
     "Phase4MultiplicationStats",
     "Phase4Planner",
     "PlannerCacheSynopsis",
-    "SubrangeFingerprintIndex",
+    "SubrangeIndex",
     "adaptive_multiply_iterative",
     "canonical_pair",
     "estimate_cold_work_from_bits",

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from karatsuba.baseline import number_base_bit_shift
 from karatsuba.block_convolution import BlockSpec, partition_operand, slice_limbs
 from karatsuba.multiply_cost import estimate_cold_work_from_bits
-from karatsuba.subrange_index import SubrangeFingerprintIndex
+from karatsuba.subrange_index import SubrangeIndex
 
 if TYPE_CHECKING:
     from karatsuba.memo_cache import MemoCache
@@ -85,14 +85,14 @@ class Phase4Planner:
         best_plan: BlockConvolutionPlan | None = None
         best_cost = estimate_cold_work_from_bits(bx, by, cutoff)
 
-        index = SubrangeFingerprintIndex(cache, max_widths=16)
+        index = SubrangeIndex(cache, max_widths=16)
         x_matches = index.discover_matches(x)
         y_matches = index.discover_matches(y)
 
         product_hits: list[ProductHit] = []
         for mx in x_matches:
             for my in y_matches:
-                if cache.peek(mx.cached_ref.value, my.cached_ref.value) is not None:
+                if cache.peek(mx.value, my.value) is not None:
                     saved_w = estimate_cold_work_from_bits(
                         mx.limb_count * number_base_bit_shift,
                         my.limb_count * number_base_bit_shift,
