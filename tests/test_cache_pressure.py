@@ -4,6 +4,7 @@ import pytest
 
 import karatsuba.adaptive_multiply as engine
 from benchmarks.cache_pressure import CAPACITY, WIDTHS, pressure, trap
+from benchmarks.live_widths import Indexed
 from benchmarks.split_costs import cold, worked
 from karatsuba.splits import choose_split
 
@@ -29,3 +30,18 @@ def test_experimental_choices_do_not_change_the_engine() -> None:
     worked(71, 128)
     cold(42, 1024, mixed=False)
     assert vars(engine)["choose_split"] is choose_split
+
+
+def test_live_width_counts_survive_duplicate_and_swapped_eviction() -> None:
+    cache = Indexed()
+    a, b, c = (1 << 127) + 3, (1 << 255) + 7, (1 << 127) + 5
+    for x, y in [(a, b), (b, a), (b, c)]:
+        cache.insert(x, y, x * y, 1)
+    assert cache.live == (1 << 8) | (1 << 16)
+    cache.discard(-b, a)
+    assert cache.live == (1 << 8) | (1 << 16)
+    cache.discard(c, b)
+    assert cache.live == 0
+    cache.insert(a, a, a * a, 1)
+    cache.reset_all()
+    assert not cache.live
