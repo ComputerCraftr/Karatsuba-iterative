@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-import inspect
 import random
-import sys
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
 
-if TYPE_CHECKING:
-    from types import FrameType
-
-from karatsuba import MemoCache, MemoEntry, adaptive_multiply_iterative, canonical_pair
+from karatsuba import (
+    HybridMultiplicationStats,
+    MemoCache,
+    MemoEntry,
+    adaptive_multiply_iterative,
+    canonical_pair,
+)
 
 type Pair = tuple[int, int]
 
@@ -92,25 +92,13 @@ def prove(case: Case, cutoff: int) -> ProofCache:
 
 
 def computed_keys(case: Case, cutoff: int) -> set[Pair]:
-    """Observe completed values on call one, including entries below the cache floor."""
-    source, start = inspect.getsourcelines(adaptive_multiply_iterative)
-    lines = {start + i for i, line in enumerate(source) if line.strip() == "if admit:"}
-    observed: set[Pair] = set()
-
-    def trace(frame: FrameType, event: str, _arg: object) -> Any:  # noqa: ANN401
-        if (
-            event == "line"
-            and frame.f_code is adaptive_multiply_iterative.__code__
-            and frame.f_lineno in lines
-        ):
-            values = frame.f_locals
-            observed.add(canonical_pair(values["x"], values["y"]))
-        return trace
-
-    sys.settrace(trace)
-    try:
-        x, y = case.first
-        assert adaptive_multiply_iterative(x, y, MemoCache(cutoff_bits=cutoff)) == x * y
-    finally:
-        sys.settrace(None)
-    return observed
+    """Replay cold with admission enabled, checking that split counts match."""
+    x, y = case.first
+    normal, replay = MemoCache(cutoff_bits=cutoff), MemoCache(cutoff_bits=cutoff, min_cache_bits=0)
+    normal_stats, replay_stats = HybridMultiplicationStats(), HybridMultiplicationStats()
+    assert adaptive_multiply_iterative(x, y, normal, normal_stats) == x * y
+    assert adaptive_multiply_iterative(x, y, replay, replay_stats) == x * y
+    if normal_stats.split_counts != replay_stats.split_counts:
+        message = "Replay changed split counts; computed-key provenance is inconclusive"
+        raise RuntimeError(message)
+    return {key for key, _entry in replay.entries_snapshot()}
