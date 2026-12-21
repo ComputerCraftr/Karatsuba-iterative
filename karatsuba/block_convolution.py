@@ -36,6 +36,13 @@ def partition_operand(total_limbs: int, specs: tuple[BlockSpec, ...]) -> tuple[B
     current_limb = 0
 
     for s in sorted_specs:
+        if (
+            s.start_limb < current_limb
+            or s.limb_count <= 0
+            or s.start_limb + s.limb_count > total_limbs
+        ):
+            msg = "Block ranges must be positive, disjoint and within the operand"
+            raise ValueError(msg)
         if s.start_limb > current_limb:
             full_partition.append(
                 BlockSpec(start_limb=current_limb, limb_count=s.start_limb - current_limb)
@@ -89,6 +96,7 @@ def execute_block_convolution(  # noqa: PLR0913, PLR0917
     newly_comp = 0
 
     accumulated_sum = 0
+    work = 0
 
     for (val_u, val_v), shift_list in pair_cells.items():
         if val_u == 0 or val_v == 0:
@@ -101,6 +109,9 @@ def execute_block_convolution(  # noqa: PLR0913, PLR0917
         else:
             cprod = adaptive_multiply_iterative(val_u, val_v, cache, stats)
             newly_comp += 1
+            centry = cache.peek(val_u, val_v)
+        if centry is not None:
+            work += centry.recompute_work
 
         for shift_x, shift_y in shift_list:
             total_shift = shift_x + shift_y
@@ -113,4 +124,6 @@ def execute_block_convolution(  # noqa: PLR0913, PLR0917
         stats.externally_cached_product_nodes += ext_cached
         stats.newly_computed_product_nodes += newly_comp
 
-    return accumulated_sum
+    if cache.enabled and cache.peek(x, y) is None:
+        cache.insert(x, y, accumulated_sum, work)
+    return -accumulated_sum if (x < 0) != (y < 0) else accumulated_sum

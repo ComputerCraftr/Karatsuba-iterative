@@ -86,6 +86,7 @@ def test_phase4_discovers_multiple_interior_subproducts() -> None:
 
     assert res_it == x * y
 
+    assert phase4_multiply_iterative(-y, x, cache, st_p4) == -x * y
     assert st_p4.block_convolution_nodes == 1
     assert st_p4.total_matrix_cells == 16
     assert st_p4.externally_cached_product_nodes >= 4
