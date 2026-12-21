@@ -14,7 +14,7 @@ def test_iterative_baseline_unchanged() -> None:
     """The benchmark's iterative path still matches revision 851d768."""
     original = subprocess.check_output(
         ["git", "show", "851d768:karatsuba/adaptive_multiply.py"],  # noqa: S607
-        text=True
+        text=True,
     )
     current = Path("karatsuba/adaptive_multiply.py").read_text(encoding="utf-8")
 
