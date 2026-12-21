@@ -4,7 +4,7 @@ See the [supplemental measurements](supplement.md) for the unbounded production 
 
 **Keep the fixed paths and leave dispatch unchanged.** The adaptive engine improved on the previous adaptive implementation but still took several times as long as fixed Karatsuba on many cold inputs. The cold shortcuts that closed this gap dropped products that subsequent calls could reuse. Toom-4 never beat the fastest existing path in this sweep.
 
-## Reproduce on VoidPC
+## Reproduce
 
 The measured benchmark revision is `0ccbb0811a70a9914819108e23300fde5ce69c17`. The production package tree `75ae4239d6c3a48b0cd31986803d84c64d734aa4` is identical to `6422690c20e7b54ffb90cb99797c515e8e502776`. The previous adaptive engine was `f76f271c3051d16e4440bb664fb0cf1d5f2fba0c`.
 
@@ -14,18 +14,18 @@ The measured benchmark revision is `0ccbb0811a70a9914819108e23300fde5ce69c17`. T
 | Integration lead | [Cache and dispatch experiments](../../ablations.py), verification and all timing runs |
 | Planner agent | [Standalone Toom-4 and interpolation tests](../../toom4.py) |
 
-Run from the repository root with the pinned development environment active. The driver needs the two historical Git objects, Linux taskset and flock. It refuses an occupied lock, a detected Python benchmark or nonempty output directory.
+Run from the repository root with the pinned development environment active. The driver needs the two historical Git objects, Git, Python, tar, flock, and optionally taskset for CPU affinity. It refuses an occupied lock, a detected Python benchmark or nonempty output directory.
 
 ```sh
 source .venv/bin/activate
-CPU=4 benchmarks/run_release.sh /tmp/karatsuba-release-new
+benchmarks/run_release.sh benchmark-output
 python -m pytest tests -q
 python -m mypy --strict karatsuba tests benchmarks
 ruff check .
 ruff format --check .
 ```
 
-The host was VoidPC, Ryzen 9 5900XT, CPython 3.14.10, CPU 4, powersave governor and PYTHONHASHSEED=0. Runs were serial. Affinity does not isolate the core or fix its frequency. Comparisons pair identical input seeds across separate revision runs. Each gzip archive contains a JSON object keyed by raw output filename. Temporary paths in the replay were shortened.
+The host used a Ryzen 9 5900XT, CPython 3.14.10, CPU 4, powersave governor and PYTHONHASHSEED=0. Runs were serial. Affinity does not isolate the core or fix its frequency. Comparisons pair identical input seeds across separate revision runs. Each gzip archive contains a JSON object keyed by raw output filename. Replay output paths are relative. Set `CPU` to an available core to use taskset affinity. The default uses the process affinity inherited from the caller.
 
 ## Cold gap against fixed Karatsuba
 

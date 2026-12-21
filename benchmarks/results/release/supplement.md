@@ -94,14 +94,14 @@ Seven original adaptive cells exceeded a 10% slowdown. These were cold 4:1 at 12
 
 ## Reproduce
 
-The integration lead ran the supplemental fixtures serially on VoidPC with Python 3.14.10, CPU 4 and hash seed zero. Benchmark code through `a7f056c88c63f6ed389adea4fd0ceba56e3ef034` includes the [cache sweep](../../cache_pressure.py), [split controls](../../split_costs.py) and [live index](../../live_widths.py). The production package tree is unchanged from `6422690`. [Compressed JSON](supplement.json.gz) contains samples and counters under pressure, costs and live.
+The integration lead ran the supplemental fixtures serially with Python 3.14.10, CPU 4 and hash seed zero. Benchmark code through `a7f056c88c63f6ed389adea4fd0ceba56e3ef034` includes the [cache sweep](../../cache_pressure.py), [split controls](../../split_costs.py) and [live index](../../live_widths.py). The production package tree is unchanged from `6422690`. [Compressed JSON](supplement.json.gz) contains samples and counters under pressure, costs and live.
 
 ```sh
 source .venv/bin/activate
 export PYTHONHASHSEED=0
-flock -n /tmp/karatsuba-voidpc.lock taskset -c 4 python -m benchmarks.cache_pressure > pressure.json
-flock -n /tmp/karatsuba-voidpc.lock taskset -c 4 python -m benchmarks.split_costs > costs.json
-flock -n /tmp/karatsuba-voidpc.lock taskset -c 4 python -m benchmarks.live_widths > live.json
+flock -n "${TMPDIR:-/tmp}/karatsuba-benchmark.lock" python -m benchmarks.cache_pressure > pressure.json
+flock -n "${TMPDIR:-/tmp}/karatsuba-benchmark.lock" python -m benchmarks.split_costs > costs.json
+flock -n "${TMPDIR:-/tmp}/karatsuba-benchmark.lock" python -m benchmarks.live_widths > live.json
 ```
 
-Use a standalone process for each module. The forced-root, minimal midpoint and live-filter experiments temporarily replace the split callback only in that process. Each restores it immediately afterward. No production files or cache ownership rules change.
+These commands require `flock` and write to the current directory. Set process affinity externally when desired, using an available core and `taskset` on Linux. Use a standalone process for each module. The forced-root, minimal midpoint and live-filter experiments temporarily replace the split callback only in that process. Each restores it immediately afterward. No production files or cache ownership rules change.
