@@ -12,6 +12,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from benchmarks.compare import portable_command
 from benchmarks.cross_call import ProofCache
 from benchmarks.matched_cases import cases
 from benchmarks.matched_exact import ARMS, Counts, execute
@@ -112,6 +113,8 @@ def main() -> None:
     if not __debug__:
         message = "Assertions must be enabled"
         raise RuntimeError(message)
+    if args.trials < 1:
+        parser.error("Use a positive trial count")
     path = Path(args.output)
     if path.exists():
         raise FileExistsError(path)
@@ -128,7 +131,12 @@ def main() -> None:
                 "revision": args.revision,
                 "python": sys.version,
                 "platform": platform.platform(),
-                "command": ["python", "-m", "benchmarks.matched_runner", *sys.argv[1:]],
+                "command": [
+                    "python",
+                    "-m",
+                    "benchmarks.matched_runner",
+                    *portable_command(sys.argv)[1:],
+                ],
                 "rows": rows,
             },
             indent=2,
