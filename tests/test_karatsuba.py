@@ -15,7 +15,7 @@ def test_integer_digits_base_n() -> None:
 
 
 @pytest.mark.parametrize(
-    "a, b",
+    ("a", "b"),
     [
         (0, 0),
         (0, 12345),
@@ -41,7 +41,6 @@ def test_integer_digits_base_n() -> None:
 )
 def test_karatsuba_edge_cases(a: int, b: int) -> None:
     expected = a * b
-    assert karatsuba.schoolbook_multiply(a, b) == expected
     assert karatsuba.karatsuba_multiply_iterative(a, b) == expected
     assert karatsuba.karatsuba_multiply_recursive(a, b) == expected
 
@@ -61,7 +60,6 @@ def test_karatsuba_bit_length_parity() -> None:
         a = random.getrandbits(nbits)
         b = random.getrandbits(nbits)
         expected = a * b
-        assert karatsuba.schoolbook_multiply(a, b) == expected
         assert karatsuba.karatsuba_multiply_iterative(a, b) == expected
         assert karatsuba.karatsuba_multiply_recursive(a, b) == expected
 

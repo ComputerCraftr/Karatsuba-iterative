@@ -1,5 +1,4 @@
-"""
-Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
+"""Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka.
 
 Standalone conventional Toom-3 integer multiplication algorithm with whole-subtree Karatsuba fallback.
 Provides explicit recursive and stack-driven iterative engines.

@@ -6,7 +6,6 @@ import pytest
 import karatsuba
 
 BIT_SIZES = [128, 256, 512, 1023, 1024, 1025, 2048, 4096, 8192, 16384]
-SCHOOLBOOK_BITS = [128, 256, 512, 1023, 1024, 1025, 2048]
 CUTOFF_SWEEP = [256, 512, 768, 1024, 1536, 2048, 3072]
 
 
@@ -33,33 +32,6 @@ def test_benchmark_python_native_by_bits(
             _ = a * b
 
     benchmark(run_native)
-
-
-@pytest.mark.parametrize("nbits", SCHOOLBOOK_BITS)
-def test_benchmark_schoolbook_by_bits(
-    benchmark: Any, pregenerated_operands: dict[int, list[tuple[int, int]]], nbits: int
-) -> None:
-    pairs = pregenerated_operands[nbits]
-
-    def run_schoolbook() -> None:
-        for a, b in pairs:
-            karatsuba.schoolbook_multiply(a, b)
-
-    benchmark(run_schoolbook)
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("nbits", [4096])
-def test_benchmark_schoolbook_large(
-    benchmark: Any, pregenerated_operands: dict[int, list[tuple[int, int]]], nbits: int
-) -> None:
-    pairs = pregenerated_operands[nbits]
-
-    def run_schoolbook_large() -> None:
-        for a, b in pairs:
-            karatsuba.schoolbook_multiply(a, b)
-
-    benchmark(run_schoolbook_large)
 
 
 @pytest.mark.parametrize("nbits", BIT_SIZES)

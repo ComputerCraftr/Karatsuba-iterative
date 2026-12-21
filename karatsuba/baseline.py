@@ -1,5 +1,4 @@
-"""
-Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
+"""Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka.
 
 Conventional baseline Karatsuba multiplication algorithms and statistics tracking.
 """
@@ -49,42 +48,6 @@ def integer_digits_base_n(number: int) -> int:
     )
 
 
-def schoolbook_multiply(multiplicand: int, multiplier: int) -> int:
-    if multiplicand == 0 or multiplier == 0:
-        return 0
-
-    is_negative = (multiplicand < 0) ^ (multiplier < 0)
-    x = abs(multiplicand)
-    y = abs(multiplier)
-
-    d1 = integer_digits_base_n(x)
-    d2 = integer_digits_base_n(y)
-
-    limbs_x = [
-        (x >> (i * number_base_bit_shift)) & (number_base - 1) for i in range(d1)
-    ]
-    limbs_y = [
-        (y >> (j * number_base_bit_shift)) & (number_base - 1) for j in range(d2)
-    ]
-
-    result_limbs = [0] * (d1 + d2)
-    for i in range(d1):
-        for j in range(d2):
-            result_limbs[i + j] += limbs_x[i] * limbs_y[j]
-
-    carry = 0
-    for k in range(len(result_limbs)):
-        total = result_limbs[k] + carry
-        result_limbs[k] = total & (number_base - 1)
-        carry = total >> number_base_bit_shift
-
-    result = 0
-    for k in reversed(range(len(result_limbs))):
-        result = (result << number_base_bit_shift) | result_limbs[k]
-
-    return -result if is_negative else result
-
-
 def karatsuba_split_inputs(
     number1: int, number2: int, shift_amount: int
 ) -> tuple[int, int, int, int]:
@@ -93,16 +56,6 @@ def karatsuba_split_inputs(
     low1 = number1 & mask
     high2 = number2 >> shift_amount
     low2 = number2 & mask
-    return high1, low1, high2, low2
-
-
-def karatsuba_split_inputs_shift_subtract(
-    number1: int, number2: int, shift_amount: int
-) -> tuple[int, int, int, int]:
-    high1 = number1 >> shift_amount
-    low1 = number1 - (high1 << shift_amount)
-    high2 = number2 >> shift_amount
-    low2 = number2 - (high2 << shift_amount)
     return high1, low1, high2, low2
 
 

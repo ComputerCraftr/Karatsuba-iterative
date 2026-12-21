@@ -3,7 +3,7 @@ import random
 import karatsuba
 
 
-def test_split_correctness_and_parity() -> None:
+def test_split_correctness() -> None:
     random.seed(42)
     for bit_len in [32, 64, 128, 256, 512, 1024, 2048, 4096]:
         a = random.getrandbits(bit_len)
@@ -13,9 +13,7 @@ def test_split_correctness_and_parity() -> None:
             m2_shift = 16
 
         res_mask = karatsuba.karatsuba_split_inputs(a, b, m2_shift)
-        res_sub = karatsuba.karatsuba_split_inputs_shift_subtract(a, b, m2_shift)
 
-        assert res_mask == res_sub
 
         high1, low1, high2, low2 = res_mask
         # Reconstruct inputs
