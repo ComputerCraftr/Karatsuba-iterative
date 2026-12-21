@@ -107,7 +107,14 @@ def audit_cases(
         a, b, part = trap_case(bits, ratio, seed + ratio)
         cases.append((f"warm-{ratio}to1-trap", -a, b, [part]))
     rng = random.Random(seed + 9000)
-    unrelated = [(rng.getrandbits(bits // 2), rng.getrandbits(bits // 2)) for _ in range(capacity)]
+
+    # Distinct limb-aligned widths exercise the shortlist even at full capacity.
+    def unrelated_pair(index: int) -> tuple[int, int]:
+        width = (1 + index % 7) * (bits // 8)
+        top = 1 << (width - 1)
+        return rng.getrandbits(width) | top, rng.getrandbits(width) | top
+
+    unrelated = [unrelated_pair(i) for i in range(capacity)]
     cases.append(("partial-unrelated", x, y, unrelated[: capacity // 2]))
     cases.append(("saturated-unrelated", x, y, unrelated))
     return cases
@@ -126,7 +133,7 @@ def engine_call(name: str, x: int, y: int, cutoff: int, cache: k.MemoCache) -> i
     raise ValueError(name)
 
 
-def run_case(  # noqa: PLR0913
+def run_case(  # noqa: PLR0913, PLR0917
     name: str,
     x: int,
     y: int,
@@ -167,6 +174,14 @@ def run_case(  # noqa: PLR0913
     assert product == x * y
     split_counts = getattr(stats, "split_counts", {})
     root_split = next(iter(split_counts), None)
+    observed = root_widths(x, y, cache.visits)
+    if root_split is not None:
+        assert root_split[1] in observed
+    if saturated:
+        assert before == len(pairs)
+        assert cache.peak <= capacity
+        assert not cache.exec_hits
+        assert not cache.plan_hits
     return {
         "samples_ns": samples,
         "median_ns": statistics.median(samples),
@@ -185,7 +200,7 @@ def run_case(  # noqa: PLR0913
         "plan_probes": cache.plan_probes,
         "plan_hits": cache.plan_hits,
         "evictions": cache.evictions,
-        "root_widths": root_widths(x, y, cache.visits),
+        "root_widths": observed,
         "root_split": root_split,
     }
 

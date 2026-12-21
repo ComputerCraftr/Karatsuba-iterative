@@ -1,6 +1,13 @@
 """Check audit inputs and bounded cache instrumentation."""
 
-from benchmarks.release_audit import FifoCache, audit_cases, populate, root_widths, trap_case
+from benchmarks.release_audit import (
+    FifoCache,
+    audit_cases,
+    populate,
+    root_widths,
+    run_case,
+    trap_case,
+)
 from karatsuba import adaptive_multiply_iterative
 
 
@@ -40,3 +47,16 @@ def test_signed_hits_and_observed_root_split() -> None:
     cache.trace = True
     assert adaptive_multiply_iterative(x, -y, cache) == -x * y
     assert root_widths(x, y, cache.visits)
+
+
+def test_traps_keep_midpoint_and_reuse_real_half() -> None:
+
+    for name, x, y, pairs in audit_cases(8192, 42, 64):
+        if name not in {"warm-2to1-trap", "warm-4to1-trap", "warm-nonroot-signed"}:
+            continue
+        for cutoff in (128, 1024):
+            record = run_case("adaptive", x, y, pairs, cutoff, 64, 1)
+            assert x * y < 0
+            assert record["root_split"] == (2, y.bit_length() // 2)
+            if name == "warm-nonroot-signed":
+                assert record["exec_hits"] > 0
