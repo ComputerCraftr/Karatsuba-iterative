@@ -16,7 +16,9 @@ def test_traps_reconstruct_low_blocks() -> None:
 
 def test_saturated_cache_evicts_without_overflow() -> None:
     """Unrelated products fill the cache and subsequent work evicts entries."""
-    _, x, y, pairs = audit_cases(1024, 42, 8)[-1]
+    cases = audit_cases(1024, 42, 8)
+    assert len(cases[-2][3]) == 4
+    _, x, y, pairs = cases[-1]
     cache = FifoCache(128, 8)
     populate(cache, pairs, direct=True)
     assert len(cache) == 8

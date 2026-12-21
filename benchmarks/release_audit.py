@@ -92,7 +92,12 @@ def audit_cases(
     bits: int, seed: int, capacity: int
 ) -> list[tuple[str, int, int, list[tuple[int, int]]]]:
     """Build exact, nonroot, asymmetric and saturated-cache cases."""
-    x, y, block = trap_case(bits, 1, seed)
+    x, y, _ = trap_case(bits, 1, seed)
+    midpoint = (
+        (bits + k.number_base_bit_shift - 1) // k.number_base_bit_shift // 2
+    ) * k.number_base_bit_shift
+    mask = (1 << midpoint) - 1
+    block = (x & mask, y & mask)
     cases = [
         ("cold", x, y, []),
         ("warm-exact-signed", -x, y, [(x, y)]),
@@ -103,6 +108,7 @@ def audit_cases(
         cases.append((f"warm-{ratio}to1-trap", -a, b, [part]))
     rng = random.Random(seed + 9000)
     unrelated = [(rng.getrandbits(bits // 2), rng.getrandbits(bits // 2)) for _ in range(capacity)]
+    cases.append(("partial-unrelated", x, y, unrelated[: capacity // 2]))
     cases.append(("saturated-unrelated", x, y, unrelated))
     return cases
 
@@ -152,8 +158,15 @@ def run_case(  # noqa: PLR0913
         | {entry.operand_bits_y for _, entry in cache.entries_snapshot()}
     )
     cache.trace = True
-    product = engine_call(name, x, y, cutoff, cache)
+    stats = k.HybridMultiplicationStats()
+    product = (
+        k.adaptive_multiply_iterative(x, y, cache, stats)
+        if name == "adaptive"
+        else engine_call(name, x, y, cutoff, cache)
+    )
     assert product == x * y
+    split_counts = getattr(stats, "split_counts", {})
+    root_split = next(iter(split_counts), None)
     return {
         "samples_ns": samples,
         "median_ns": statistics.median(samples),
@@ -173,6 +186,7 @@ def run_case(  # noqa: PLR0913
         "plan_hits": cache.plan_hits,
         "evictions": cache.evictions,
         "root_widths": root_widths(x, y, cache.visits),
+        "root_split": root_split,
     }
 
 
@@ -201,7 +215,7 @@ def main() -> None:
                             cutoff,
                             args.capacity,
                             args.runs,
-                            saturated=label == "saturated-unrelated",
+                            saturated=label in {"saturated-unrelated", "partial-unrelated"},
                         )
                         row.update(
                             {
