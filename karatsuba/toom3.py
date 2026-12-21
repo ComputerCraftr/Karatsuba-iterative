@@ -15,6 +15,24 @@ from karatsuba.baseline import (
 )
 
 
+def _exact(numerator: int, divisor: int) -> int:
+    quotient, remainder = divmod(numerator, divisor)
+    if remainder:
+        msg = "Inexact Toom-3 interpolation"
+        raise ArithmeticError(msg)
+    return quotient
+
+
+def interpolate(shift: int, products: tuple[int, int, int, int, int]) -> int:
+    """Reconstruct a product from evaluations at 0, 1, -1, 2 and infinity."""
+    c0, p1, pn, p2, c4 = products
+    c2 = _exact(p1 + pn, 2) - c0 - c4
+    odd = _exact(p1 - pn, 2)
+    c3 = _exact(_exact(p2 - c0 - 4 * c2 - 16 * c4, 2) - odd, 3)
+    c1 = odd - c3
+    return c0 + (c1 << shift) + (c2 << (2 * shift)) + (c3 << (3 * shift)) + (c4 << (4 * shift))
+
+
 def is_toom3_eligible(d_max: int, d_min: int) -> bool:
     """Check whether the three-chunk geometry interval is legal."""
     m_min = (d_max + 2) // 3
@@ -51,43 +69,17 @@ def _toom3_multiply_recursive_fast(x: int, y: int, cutoff_bits: int) -> int:
     y1 = (y >> m_shift) & mask
     y2 = y >> (2 * m_shift)
 
-    v0_x, v0_y = x0, y0
     v1_x, v1_y = x0 + x1 + x2, y0 + y1 + y2
     vneg1_x, vneg1_y = x0 - x1 + x2, y0 - y1 + y2
     v2_x, v2_y = x0 + 2 * x1 + 4 * x2, y0 + 2 * y1 + 4 * y2
-    vinf_x, vinf_y = x2, y2
 
-    p0 = _toom3_multiply_recursive_fast(v0_x, v0_y, cutoff_bits)
+    p0 = _toom3_multiply_recursive_fast(x0, y0, cutoff_bits)
     p1 = _toom3_multiply_recursive_fast(v1_x, v1_y, cutoff_bits)
     pneg1 = _toom3_multiply_recursive_fast(vneg1_x, vneg1_y, cutoff_bits)
     p2 = _toom3_multiply_recursive_fast(v2_x, v2_y, cutoff_bits)
-    pinf = _toom3_multiply_recursive_fast(vinf_x, vinf_y, cutoff_bits)
+    pinf = _toom3_multiply_recursive_fast(x2, y2, cutoff_bits)
 
-    c0 = p0
-    c4 = pinf
-
-    num_c2 = p1 + pneg1
-    c2_half, r_c2 = divmod(num_c2, 2)
-    assert r_c2 == 0, f"Toom-3 interpolation c2 div2 remainder non-zero: {r_c2}"  # noqa: S101
-    c2 = c2_half - c0 - c4
-
-    num_s = p1 - pneg1
-    s, r_s = divmod(num_s, 2)
-    assert r_s == 0, f"Toom-3 interpolation s div2 remainder non-zero: {r_s}"  # noqa: S101
-
-    num_t = p2 - c0 - 4 * c2 - 16 * c4
-    t, r_t = divmod(num_t, 2)
-    assert r_t == 0, f"Toom-3 interpolation t div2 remainder non-zero: {r_t}"  # noqa: S101
-
-    num_c3 = t - s
-    c3, r_c3 = divmod(num_c3, 3)
-    assert r_c3 == 0, f"Toom-3 interpolation c3 div3 remainder non-zero: {r_c3}"  # noqa: S101
-
-    c1 = s - c3
-
-    return (
-        c0 + (c1 << m_shift) + (c2 << (2 * m_shift)) + (c3 << (3 * m_shift)) + (c4 << (4 * m_shift))
-    )
+    return interpolate(m_shift, (p0, p1, pneg1, p2, pinf))
 
 
 def _toom3_multiply_recursive_stats(
@@ -129,43 +121,17 @@ def _toom3_multiply_recursive_stats(
     y1 = (y >> m_shift) & mask
     y2 = y >> (2 * m_shift)
 
-    v0_x, v0_y = x0, y0
     v1_x, v1_y = x0 + x1 + x2, y0 + y1 + y2
     vneg1_x, vneg1_y = x0 - x1 + x2, y0 - y1 + y2
     v2_x, v2_y = x0 + 2 * x1 + 4 * x2, y0 + 2 * y1 + 4 * y2
-    vinf_x, vinf_y = x2, y2
 
-    p0 = _toom3_multiply_recursive_stats(v0_x, v0_y, cutoff_bits, stats, depth + 1)
+    p0 = _toom3_multiply_recursive_stats(x0, y0, cutoff_bits, stats, depth + 1)
     p1 = _toom3_multiply_recursive_stats(v1_x, v1_y, cutoff_bits, stats, depth + 1)
     pneg1 = _toom3_multiply_recursive_stats(vneg1_x, vneg1_y, cutoff_bits, stats, depth + 1)
     p2 = _toom3_multiply_recursive_stats(v2_x, v2_y, cutoff_bits, stats, depth + 1)
-    pinf = _toom3_multiply_recursive_stats(vinf_x, vinf_y, cutoff_bits, stats, depth + 1)
+    pinf = _toom3_multiply_recursive_stats(x2, y2, cutoff_bits, stats, depth + 1)
 
-    c0 = p0
-    c4 = pinf
-
-    num_c2 = p1 + pneg1
-    c2_half, r_c2 = divmod(num_c2, 2)
-    assert r_c2 == 0, f"Toom-3 interpolation c2 div2 remainder non-zero: {r_c2}"  # noqa: S101
-    c2 = c2_half - c0 - c4
-
-    num_s = p1 - pneg1
-    s, r_s = divmod(num_s, 2)
-    assert r_s == 0, f"Toom-3 interpolation s div2 remainder non-zero: {r_s}"  # noqa: S101
-
-    num_t = p2 - c0 - 4 * c2 - 16 * c4
-    t, r_t = divmod(num_t, 2)
-    assert r_t == 0, f"Toom-3 interpolation t div2 remainder non-zero: {r_t}"  # noqa: S101
-
-    num_c3 = t - s
-    c3, r_c3 = divmod(num_c3, 3)
-    assert r_c3 == 0, f"Toom-3 interpolation c3 div3 remainder non-zero: {r_c3}"  # noqa: S101
-
-    c1 = s - c3
-
-    return (
-        c0 + (c1 << m_shift) + (c2 << (2 * m_shift)) + (c3 << (3 * m_shift)) + (c4 << (4 * m_shift))
-    )
+    return interpolate(m_shift, (p0, p1, pneg1, p2, pinf))
 
 
 def toom3_multiply_recursive(
@@ -190,7 +156,7 @@ def toom3_multiply_recursive(
     return -result if is_negative else result
 
 
-def _toom3_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:  # noqa: PLR0915
+def _toom3_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:
     """Multiply using a stack and whole-subtree Karatsuba fallback."""
     bx, by = x.bit_length(), y.bit_length()
     if (
@@ -248,18 +214,16 @@ def _toom3_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:  # 
             y1 = (cy >> m_shift) & mask
             y2 = cy >> (2 * m_shift)
 
-            v0_x, v0_y = x0, y0
             v1_x, v1_y = x0 + x1 + x2, y0 + y1 + y2
             vneg1_x, vneg1_y = x0 - x1 + x2, y0 - y1 + y2
             v2_x, v2_y = x0 + 2 * x1 + 4 * x2, y0 + 2 * y1 + 4 * y2
-            vinf_x, vinf_y = x2, y2
 
             call_stack.append(("combine", m_shift, 0))
-            call_stack.append(("task", vinf_x, vinf_y))
+            call_stack.append(("task", x2, y2))
             call_stack.append(("task", v2_x, v2_y))
             call_stack.append(("task", vneg1_x, vneg1_y))
             call_stack.append(("task", v1_x, v1_y))
-            call_stack.append(("task", v0_x, v0_y))
+            call_stack.append(("task", x0, y0))
 
         else:
             m_shift = frame[1]
@@ -269,36 +233,7 @@ def _toom3_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:  # 
             p1 = val_stack.pop()
             p0 = val_stack.pop()
 
-            c0 = p0
-            c4 = pinf
-
-            num_c2 = p1 + pneg1
-            c2_half, r_c2 = divmod(num_c2, 2)
-            assert r_c2 == 0, f"Toom-3 interpolation c2 div2 remainder non-zero: {r_c2}"  # noqa: S101
-            c2 = c2_half - c0 - c4
-
-            num_s = p1 - pneg1
-            s, r_s = divmod(num_s, 2)
-            assert r_s == 0, f"Toom-3 interpolation s div2 remainder non-zero: {r_s}"  # noqa: S101
-
-            num_t = p2 - c0 - 4 * c2 - 16 * c4
-            t, r_t = divmod(num_t, 2)
-            assert r_t == 0, f"Toom-3 interpolation t div2 remainder non-zero: {r_t}"  # noqa: S101
-
-            num_c3 = t - s
-            c3, r_c3 = divmod(num_c3, 3)
-            assert r_c3 == 0, f"Toom-3 interpolation c3 div3 remainder non-zero: {r_c3}"  # noqa: S101
-
-            c1 = s - c3
-
-            res = (
-                c0
-                + (c1 << m_shift)
-                + (c2 << (2 * m_shift))
-                + (c3 << (3 * m_shift))
-                + (c4 << (4 * m_shift))
-            )
-            val_stack.append(res)
+            val_stack.append(interpolate(m_shift, (p0, p1, pneg1, p2, pinf)))
 
     return val_stack[0]
 
@@ -372,18 +307,16 @@ def _toom3_multiply_iterative_stats(x: int, y: int, cutoff_bits: int, stats: Kar
             y1 = (cy >> m_shift) & mask
             y2 = cy >> (2 * m_shift)
 
-            v0_x, v0_y = x0, y0
             v1_x, v1_y = x0 + x1 + x2, y0 + y1 + y2
             vneg1_x, vneg1_y = x0 - x1 + x2, y0 - y1 + y2
             v2_x, v2_y = x0 + 2 * x1 + 4 * x2, y0 + 2 * y1 + 4 * y2
-            vinf_x, vinf_y = x2, y2
 
             call_stack.append(("combine", m_shift, 0, depth))
-            call_stack.append(("task", vinf_x, vinf_y, depth + 1))
+            call_stack.append(("task", x2, y2, depth + 1))
             call_stack.append(("task", v2_x, v2_y, depth + 1))
             call_stack.append(("task", vneg1_x, vneg1_y, depth + 1))
             call_stack.append(("task", v1_x, v1_y, depth + 1))
-            call_stack.append(("task", v0_x, v0_y, depth + 1))
+            call_stack.append(("task", x0, y0, depth + 1))
 
         else:
             m_shift = frame[1]
@@ -393,36 +326,7 @@ def _toom3_multiply_iterative_stats(x: int, y: int, cutoff_bits: int, stats: Kar
             p1 = val_stack.pop()
             p0 = val_stack.pop()
 
-            c0 = p0
-            c4 = pinf
-
-            num_c2 = p1 + pneg1
-            c2_half, r_c2 = divmod(num_c2, 2)
-            assert r_c2 == 0, f"Toom-3 interpolation c2 div2 remainder non-zero: {r_c2}"  # noqa: S101
-            c2 = c2_half - c0 - c4
-
-            num_s = p1 - pneg1
-            s, r_s = divmod(num_s, 2)
-            assert r_s == 0, f"Toom-3 interpolation s div2 remainder non-zero: {r_s}"  # noqa: S101
-
-            num_t = p2 - c0 - 4 * c2 - 16 * c4
-            t, r_t = divmod(num_t, 2)
-            assert r_t == 0, f"Toom-3 interpolation t div2 remainder non-zero: {r_t}"  # noqa: S101
-
-            num_c3 = t - s
-            c3, r_c3 = divmod(num_c3, 3)
-            assert r_c3 == 0, f"Toom-3 interpolation c3 div3 remainder non-zero: {r_c3}"  # noqa: S101
-
-            c1 = s - c3
-
-            res = (
-                c0
-                + (c1 << m_shift)
-                + (c2 << (2 * m_shift))
-                + (c3 << (3 * m_shift))
-                + (c4 << (4 * m_shift))
-            )
-            val_stack.append(res)
+            val_stack.append(interpolate(m_shift, (p0, p1, pneg1, p2, pinf)))
 
     return val_stack[0]
 

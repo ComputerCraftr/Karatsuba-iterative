@@ -8,6 +8,7 @@ from karatsuba.baseline import KaratsubaStats, number_base_bit_shift
 from karatsuba.hybrid_stats import HybridMultiplicationStats
 from karatsuba.planner import PlannerCacheSynopsis
 from karatsuba.splits import choose_split
+from karatsuba.toom3 import interpolate
 
 if TYPE_CHECKING:
     from karatsuba.memo_cache import MemoCache
@@ -17,14 +18,6 @@ _VISIT, _NEGATE, _K2, _T3 = 0, -1, 2, 3
 _MIN_SEARCH_BITS = 768
 type _Frame = tuple[int, int, int, int]
 type _Value = tuple[int, int]
-
-
-def _exact(numerator: int, divisor: int) -> int:
-    quotient, remainder = divmod(numerator, divisor)
-    if remainder:
-        msg = "Inexact Toom-3 interpolation"
-        raise ArithmeticError(msg)
-    return quotient
 
 
 def _combine(values: list[_Value], kind: int, shift: int) -> _Value:
@@ -39,11 +32,7 @@ def _combine(values: list[_Value], kind: int, shift: int) -> _Value:
     pn, wn = values.pop()
     p1, w1 = values.pop()
     c0, w0 = values.pop()
-    c2 = _exact(p1 + pn, 2) - c0 - c4
-    odd = _exact(p1 - pn, 2)
-    c3 = _exact(_exact(p2 - c0 - 4 * c2 - 16 * c4, 2) - odd, 3)
-    c1 = odd - c3
-    product = c0 + (c1 << shift) + (c2 << (2 * shift)) + (c3 << (3 * shift)) + (c4 << (4 * shift))
+    product = interpolate(shift, (c0, p1, pn, p2, c4))
     return product, w0 + w1 + wn + w2 + wi
 
 

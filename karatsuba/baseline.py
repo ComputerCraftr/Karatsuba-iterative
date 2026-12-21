@@ -21,7 +21,7 @@ class KaratsubaStats:
     max_frame_stack_size: int = 0
     max_val_stack_size: int = 0
     max_tree_depth: int = 0
-    # Phase 2.5 Planner Metrics
+    # Adaptive planner metrics
     nodes_encountered: int = 0
     nodes_eligible: int = 0
     planner_invocations: int = 0
@@ -73,11 +73,6 @@ def _karatsuba_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:
     ):
         return x * y
 
-    d1 = (bx + number_base_bit_shift - 1) // number_base_bit_shift
-    d2 = (by + number_base_bit_shift - 1) // number_base_bit_shift
-    if min(d1, d2) >> 1 == 0:
-        return x * y
-
     stack: list[tuple[int, int, int] | tuple[int, int, int, int]] = [(1, x, y)]
     val_stack: list[int] = []
 
@@ -97,21 +92,18 @@ def _karatsuba_multiply_iterative_fast(x: int, y: int, cutoff_bits: int) -> int:
                 cd1 = (cbx + number_base_bit_shift - 1) // number_base_bit_shift
                 cd2 = (cby + number_base_bit_shift - 1) // number_base_bit_shift
                 m2 = min(cd1, cd2) >> 1
-                if m2 == 0:
-                    val_stack.append(cx * cy)
-                else:
-                    m2_shift = m2 * number_base_bit_shift
-                    m_shift = m2_shift << 1
-                    mask = (1 << m2_shift) - 1
-                    high1 = cx >> m2_shift
-                    low1 = cx & mask
-                    high2 = cy >> m2_shift
-                    low2 = cy & mask
+                m2_shift = m2 * number_base_bit_shift
+                m_shift = m2_shift << 1
+                mask = (1 << m2_shift) - 1
+                high1 = cx >> m2_shift
+                low1 = cx & mask
+                high2 = cy >> m2_shift
+                low2 = cy & mask
 
-                    stack.append((0, m_shift, m2_shift, 0))
-                    stack.append((1, high1, high2))
-                    stack.append((1, low1 + high1, low2 + high2))
-                    stack.append((1, low1, low2))
+                stack.append((0, m_shift, m2_shift, 0))
+                stack.append((1, high1, high2))
+                stack.append((1, low1 + high1, low2 + high2))
+                stack.append((1, low1, low2))
         else:
             m_shift, m2_shift = item[1], item[2]
             z2 = val_stack.pop()
@@ -154,26 +146,19 @@ def _karatsuba_multiply_iterative_stats(
                 cd1 = (cbx + number_base_bit_shift - 1) // number_base_bit_shift
                 cd2 = (cby + number_base_bit_shift - 1) // number_base_bit_shift
                 m2 = min(cd1, cd2) >> 1
-                if m2 == 0:
-                    stats.base_multiplications += 1
-                    lx = (cbx + number_base_bit_shift - 1) // number_base_bit_shift
-                    ly = (cby + number_base_bit_shift - 1) // number_base_bit_shift
-                    stats.base_limb_products += lx * ly
-                    val_stack.append(cx * cy)
-                else:
-                    stats.splits += 1
-                    m2_shift = m2 * number_base_bit_shift
-                    m_shift = m2_shift << 1
-                    mask = (1 << m2_shift) - 1
-                    high1 = cx >> m2_shift
-                    low1 = cx & mask
-                    high2 = cy >> m2_shift
-                    low2 = cy & mask
+                stats.splits += 1
+                m2_shift = m2 * number_base_bit_shift
+                m_shift = m2_shift << 1
+                mask = (1 << m2_shift) - 1
+                high1 = cx >> m2_shift
+                low1 = cx & mask
+                high2 = cy >> m2_shift
+                low2 = cy & mask
 
-                    stack.append((0, m_shift, m2_shift, depth))
-                    stack.append((1, high1, high2, depth + 1))
-                    stack.append((1, low1 + high1, low2 + high2, depth + 1))
-                    stack.append((1, low1, low2, depth + 1))
+                stack.append((0, m_shift, m2_shift, depth))
+                stack.append((1, high1, high2, depth + 1))
+                stack.append((1, low1 + high1, low2 + high2, depth + 1))
+                stack.append((1, low1, low2, depth + 1))
         else:
             m_shift, m2_shift = item[1], item[2]
             z2 = val_stack.pop()
@@ -219,8 +204,6 @@ def _karatsuba_multiply_recursive_fast(x: int, y: int, cutoff_bits: int) -> int:
     d1 = (bx + number_base_bit_shift - 1) // number_base_bit_shift
     d2 = (by + number_base_bit_shift - 1) // number_base_bit_shift
     m2 = min(d1, d2) >> 1
-    if m2 == 0:
-        return x * y
 
     m2_shift = m2 * number_base_bit_shift
     m_shift = m2_shift << 1
@@ -259,12 +242,6 @@ def _karatsuba_multiply_recursive_stats(
     d1 = (bx + number_base_bit_shift - 1) // number_base_bit_shift
     d2 = (by + number_base_bit_shift - 1) // number_base_bit_shift
     m2 = min(d1, d2) >> 1
-    if m2 == 0:
-        stats.base_multiplications += 1
-        lx = (bx + number_base_bit_shift - 1) // number_base_bit_shift
-        ly = (by + number_base_bit_shift - 1) // number_base_bit_shift
-        stats.base_limb_products += lx * ly
-        return x * y
 
     stats.splits += 1
     m2_shift = m2 * number_base_bit_shift

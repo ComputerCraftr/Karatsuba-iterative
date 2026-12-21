@@ -80,3 +80,17 @@ def test_descendant_hit_and_stale_hint() -> None:
         == x * y
     )
     assert stale.split_counts.get((2, 384), 0) == 0
+
+
+def test_thresholds_and_partial_limb_inputs() -> None:
+    for size in (127, 128, 129, 511, 512, 513, 767, 768, 769, 1535, 1536, 1537, 8192):
+        x = (1 << size) - 1
+        y = (1 << (size - 1)) + 1
+        cache = MemoCache(cutoff_bits=128)
+        stats = HybridMultiplicationStats()
+        assert adaptive_multiply_iterative(x, -y, cache, stats) == -(x * y)
+        assert stats.splits == stats.karatsuba_nodes + stats.toom3_nodes
+        assert stats.splits == stats.planner_bypasses + stats.planner_invocations
+        assert stats.splits == sum(stats.split_counts.values())
+        assert (stats.splits > 0) == (size > 128)
+        assert (stats.toom3_nodes > 0) == (size >= 512)
