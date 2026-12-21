@@ -35,9 +35,7 @@ def proof(case: Case, cutoff: int, arm: str) -> dict[str, Any]:
         value = execute(arm, *pair, cache, second=phase == 2, counts=counts, public_stats=public)
         assert value == pair[0] * pair[1]
         public_data = asdict(public)
-        public_data["split_counts"] = [
-            list(key) + [value] for key, value in public.split_counts.items()
-        ]
+        public_data["split_counts"] = [[*key, value] for key, value in public.split_counts.items()]
         outcomes.append(
             {
                 "matched_counts": asdict(counts),
