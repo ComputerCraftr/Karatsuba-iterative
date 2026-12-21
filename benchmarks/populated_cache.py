@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import karatsuba.adaptive_multiply as engine
+from benchmarks.compare import portable_command
 from benchmarks.cross_call import ProofCache
 from karatsuba import (
     MemoCache,
@@ -66,6 +67,8 @@ class Controller:
         root = self.count == 0
         self.count += 1
         allow = self.mode in {"empty", "full"} or (self.mode == "root-only" and root)
+        if self.mode == "size-gate" and synopsis is not None:
+            allow = x.bit_length() >= 1024 and y.bit_length() >= 1024
         result = original_split(
             x, y, cache, synopsis if allow else None, toom3_min_bits, stats=stats
         )
@@ -131,7 +134,7 @@ def observe(case: Case, cutoff: int, arm: str, ctl: Controller) -> dict[str, Any
     cache.reset_metrics()
     hints = (
         PlannerCacheSynopsis.recent(cache)
-        if arm in {"exact-only", "root-only", "full"}
+        if arm in {"exact-only", "root-only", "full", "size-gate"}
         else PlannerCacheSynopsis(())
     )
     ctl.reset(arm, *case.second, trace=True)
@@ -160,15 +163,18 @@ def observe(case: Case, cutoff: int, arm: str, ctl: Controller) -> dict[str, Any
     }
 
 
-def run_case(case: Case, cutoff: int, trials: int, seed: int, *, reverse: bool) -> dict[str, Any]:  # noqa: PLR0915
+def run_case(  # noqa: PLR0915, PLR0913 -- keep paired trial configuration explicit
+    case: Case, cutoff: int, trials: int, seed: int, *, reverse: bool, size_gate: bool = False
+) -> dict[str, Any]:
     """Measure all arms on identical inputs and independent copies of the primed cache."""
+    arms = tuple("size-gate" if size_gate and arm == "root-only" else arm for arm in ARMS)
     ctl = Controller()
     setattr(engine, "choose_split", ctl.choose)  # noqa: B010
     try:
-        samples: dict[str, list[dict[str, float | int]]] = {arm: [] for arm in ARMS}
+        samples: dict[str, list[dict[str, float | int]]] = {arm: [] for arm in arms}
         anchor_order = ["adaptive", "fixed", "native"]
         random.Random(seed).shuffle(anchor_order)
-        second_order = list(ARMS)
+        second_order = list(arms)
         random.Random(seed + 1).shuffle(second_order)
         if reverse:
             anchor_order.reverse()
@@ -199,7 +205,7 @@ def run_case(case: Case, cutoff: int, trials: int, seed: int, *, reverse: bool) 
                 cache = MemoCache(cutoff_bits=cutoff) if arm == "empty" else copy.deepcopy(base)
                 hints = (
                     PlannerCacheSynopsis.recent(cache)
-                    if arm in {"exact-only", "root-only", "full"}
+                    if arm in {"exact-only", "root-only", "full", "size-gate"}
                     else PlannerCacheSynopsis(())
                 )
                 ctl.reset(arm, *case.second)
@@ -223,12 +229,12 @@ def run_case(case: Case, cutoff: int, trials: int, seed: int, *, reverse: bool) 
                     "total_ns": first_time + second_time,
                 }
             reference = current["empty"]
-            for arm in ARMS:
+            for arm in arms:
                 row = current[arm]
                 row["call2_vs_empty"] = row["call2_ns"] / reference["call2_ns"]
                 row["total_vs_empty"] = row["total_ns"] / reference["total_ns"]
                 samples[arm].append(row)
-        observations = {arm: observe(case, cutoff, arm, ctl) for arm in ARMS[:4]}
+        observations = {arm: observe(case, cutoff, arm, ctl) for arm in arms[:4]}
         return {
             "label": case.label,
             "cutoff": cutoff,
@@ -252,16 +258,23 @@ def main() -> None:
     parser.add_argument("--output", required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--seeds", type=int, nargs="+", default=[17001, 17002, 17003])
-    parser.add_argument("--trials", type=int, default=15)
+    parser.add_argument("--trials", type=int, default=18)
     parser.add_argument("--reverse", action="store_true")
+    parser.add_argument(
+        "--size-gate",
+        action="store_true",
+        help="Replace root-only with a 1024-bit minimum search width",
+    )
     args = parser.parse_args()
+    if args.trials <= 0:
+        parser.error("Use a positive trial count")
     if not __debug__:
         message = "Benchmark requires assertions enabled"
         raise RuntimeError(message)
     if Path(args.output).exists():
         raise FileExistsError(args.output)
     rows = [
-        run_case(case, cutoff, args.trials, seed, reverse=args.reverse)
+        run_case(case, cutoff, args.trials, seed, reverse=args.reverse, size_gate=args.size_gate)
         for bits in (2048, 4096, 8192)
         for cutoff in (128, 1024)
         for seed in args.seeds
@@ -273,7 +286,12 @@ def main() -> None:
                 "revision": args.revision,
                 "python": sys.version,
                 "platform": platform.platform(),
-                "command": ["python", "-m", "benchmarks.populated_cache", *sys.argv[1:]],
+                "command": [
+                    "python",
+                    "-m",
+                    "benchmarks.populated_cache",
+                    *portable_command(sys.argv)[1:],
+                ],
                 "rows": rows,
             },
             indent=2,

@@ -37,3 +37,13 @@ def test_four_arms_provenance_and_nested_search() -> None:
         abs(case.first[0]), abs(case.first[1])
     )
     assert any(item["depth"] > 1 for item in obs["full"]["decisions"])
+
+
+def test_size_gate_preserves_nested_hit_and_skips_smaller_searches() -> None:
+    case = cases(8192, 17001)[0]
+    record = run_case(case, 128, 1, 17001, reverse=True, size_gate=True)
+    obs = record["observations"]
+    assert "root-only" not in obs
+    assert obs["size-gate"]["target_execution_hit"]
+    assert obs["size-gate"]["execution_hit_keys"] == obs["full"]["execution_hit_keys"]
+    assert obs["size-gate"]["plan_probes"] < obs["full"]["plan_probes"]
