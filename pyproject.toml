@@ -1,0 +1,8 @@
+[tool.mypy]
+strict = true
+files = ["karatsuba", "tests", "benchmarks"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+# Ruff's formatter defines these whitespace and quote styles.
+ignore = ["COM812", "ISC001"]
