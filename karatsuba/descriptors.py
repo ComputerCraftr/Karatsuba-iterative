@@ -190,8 +190,8 @@ class DescriptorSession:
             or reference[0]() is not token
             or reference[1]() is not token._handle  # noqa: SLF001
             or token._owner is not self._owner  # noqa: SLF001
-            or token._generation != self._generation
-        ):  # noqa: SLF001
+            or token._generation != self._generation  # noqa: SLF001
+        ):
             message = "token belongs to another session"
             raise ValueError(message)
         handle = token._handle  # noqa: SLF001
