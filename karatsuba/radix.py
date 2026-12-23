@@ -138,3 +138,21 @@ class RadixSession:
 def multiply(x: int, y: int, *, radix: int, algorithm: str = "adaptive", cutoff: int = 32) -> int:
     """Multiply signed integers in an isolated radix session."""
     return RadixSession(radix, cutoff=cutoff).multiply(x, y, algorithm=algorithm)
+
+
+def multiply_packed(
+    x: tuple[int, ...],
+    y: tuple[int, ...],
+    *,
+    radix: int,
+    algorithm: str = "karatsuba",
+    cutoff: int = 2,
+) -> tuple[int, ...]:
+    """Multiply 32-bit packed limbs using the optional native extension."""
+    from karatsuba import _radix  # type: ignore[attr-defined]  # noqa: PLC0415
+
+    base, exponent = pack_parameters(radix)
+    if not exponent:
+        msg = "radix does not fit a 32-bit packed limb"
+        raise ValueError(msg)
+    return tuple(_radix.multiply(x, y, base, cutoff, algorithm))

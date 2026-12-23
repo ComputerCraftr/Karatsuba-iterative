@@ -25,3 +25,18 @@ def test_pack_roundtrip(radix: int) -> None:
     assert base <= (1 << 64) - 1 < base * radix
     value = (1 << 500) - 1
     assert unpack(pack(value, radix, 64), radix, 64) == value
+
+
+@pytest.mark.parametrize("radix", [2, 3, 7, 10, 12, 10**9])
+@pytest.mark.parametrize("algorithm", ["schoolbook", "karatsuba"])
+def test_native_packed(radix: int, algorithm: str) -> None:
+    pytest.importorskip("karatsuba._radix")
+    from karatsuba.radix import multiply_packed  # noqa: PLC0415
+
+    rng = random.Random(49)
+    for _ in range(30):
+        left, right = rng.getrandbits(400), rng.getrandbits(390)
+        result = multiply_packed(
+            pack(left, radix), pack(right, radix), radix=radix, algorithm=algorithm
+        )
+        assert unpack(result, radix) == left * right
