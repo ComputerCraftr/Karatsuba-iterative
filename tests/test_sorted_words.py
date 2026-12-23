@@ -43,7 +43,7 @@ def test_validation() -> None:
         int(SparseProduct(2, ((0, 1),), 2))
 
 
-@pytest.mark.parametrize("base,digit", [(2, 0), (2, 1), (10, 9), (12, 7)])
+@pytest.mark.parametrize(("base", "digit"), [(2, 0), (2, 1), (10, 9), (12, 7)])
 def test_scale(base: int, digit: int) -> None:
     word = SortedWord.from_digits(base, [digit])
     scalar = -(1 << 203) + 47
