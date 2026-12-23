@@ -440,40 +440,26 @@ static PyObject *integer([[maybe_unused]] PyObject *module_object,
         return nullptr;
     }
 }
-static PyObject *product([[maybe_unused]] PyObject *module_object,
-                         PyObject *args) {
-    PyObject *cap, *local_x, *local_y;
-    if (PyArg_ParseTuple(args, "OOO", &cap, &local_x, &local_y) == 0) {
+template <bool View>
+static PyObject *packed_product([[maybe_unused]] PyObject *module_object,
+                                PyObject *const *args, Py_ssize_t count) {
+    if (count != 3) {
+        PyErr_SetString(PyExc_TypeError,
+                        "expected a session and two packed operands");
         return nullptr;
     }
-    auto *local_s = get(cap);
-    if (local_s == nullptr) {
-        return nullptr;
-    }
-    try {
-        return local_s->product(local_x, local_y);
-    } catch (const std::exception &local_e) {
-        if (PyErr_Occurred() == nullptr) {
-            PyErr_SetString(PyExc_RuntimeError, local_e.what());
-        }
-        return nullptr;
-    }
-}
-static PyObject *product_view([[maybe_unused]] PyObject *module_object,
-                              PyObject *args) {
-    PyObject *cap, *local_x, *local_y;
-    if (PyArg_ParseTuple(args, "OOO", &cap, &local_x, &local_y) == 0) {
-        return nullptr;
-    }
-    auto *session = get(cap);
+    auto *session = get(args[0]);
     if (session == nullptr) {
         return nullptr;
     }
     try {
-        return session->product_view(local_x, local_y);
-    } catch (const std::exception &local_e) {
+        if constexpr (View) {
+            return session->product_view(args[1], args[2]);
+        }
+        return session->product(args[1], args[2]);
+    } catch (const std::exception &error) {
         if (PyErr_Occurred() == nullptr) {
-            PyErr_SetString(PyExc_RuntimeError, local_e.what());
+            PyErr_SetString(PyExc_RuntimeError, error.what());
         }
         return nullptr;
     }
@@ -587,8 +573,18 @@ static PyMethodDef methods[] = {
     {"create", create, METH_VARARGS, nullptr},
     {"pack", pack, METH_VARARGS, nullptr},
     {"integer", integer, METH_VARARGS, nullptr},
-    {"product", product, METH_VARARGS, nullptr},
-    {"product_view", product_view, METH_VARARGS, nullptr},
+    {
+        "product",
+        _PyCFunction_CAST(packed_product<false>),
+        METH_FASTCALL,
+        nullptr,
+    },
+    {
+        "product_view",
+        _PyCFunction_CAST(packed_product<true>),
+        METH_FASTCALL,
+        nullptr,
+    },
     {"limb_count", limb_count, METH_VARARGS, nullptr},
     {"storage_bytes", storage_bytes, METH_VARARGS, nullptr},
     {"from_limbs", from_limbs, METH_VARARGS, nullptr},
