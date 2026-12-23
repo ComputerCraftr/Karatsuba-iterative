@@ -59,7 +59,7 @@ def _schedule(stack: list[_Frame], frame: _Frame, depth: int) -> None:
     stack.append((_VISIT, a, b, depth))
 
 
-def adaptive_multiply_iterative(  # noqa: C901, PLR0913, PLR0912, PLR0915 -- single stack loop
+def adaptive_multiply_iterative(  # noqa: PLR0913
     multiplicand: int,
     multiplier: int,
     cache: MemoCache,
@@ -80,6 +80,22 @@ def adaptive_multiply_iterative(  # noqa: C901, PLR0913, PLR0912, PLR0915 -- sin
                 stats.max_tree_depth = max(stats.max_tree_depth, 1)
                 stats.max_frame_stack_size = max(stats.max_frame_stack_size, 1)
             return -root.product if (multiplicand < 0) != (multiplier < 0) else root.product
+    product, _ = _multiply_miss(
+        root_x, root_y, cache, stats, synopsis=synopsis, toom3_min_bits=toom3_min_bits
+    )
+    return -product if (multiplicand < 0) != (multiplier < 0) else product
+
+
+def _multiply_miss(  # noqa: C901, PLR0913, PLR0912, PLR0915 -- single stack loop
+    root_x: int,
+    root_y: int,
+    cache: MemoCache,
+    stats: KaratsubaStats | None,
+    *,
+    synopsis: PlannerCacheSynopsis | None,
+    toom3_min_bits: int,
+) -> _Value:
+    """Compute an already probed positive pair, even when admission fails."""
     cutoff = max(cache.cutoff_bits, number_base_bit_shift)
     floor = cache.min_cache_bits
     stack: list[_Frame] = [(_VISIT, root_x, root_y, 1)]
@@ -141,5 +157,4 @@ def adaptive_multiply_iterative(  # noqa: C901, PLR0913, PLR0912, PLR0915 -- sin
         if admit:
             cache.insert(x, y, value, work)
         values.append((value, work))
-    product = values[0][0]
-    return -product if (multiplicand < 0) != (multiplier < 0) else product
+    return values[0]

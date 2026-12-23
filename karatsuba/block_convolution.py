@@ -6,7 +6,7 @@ Irregular Block Partitioning, Sparse Block Matrix DAG Convolution, and Reconstru
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from karatsuba.adaptive_multiply import adaptive_multiply_iterative
+from karatsuba.adaptive_multiply import _multiply_miss
 from karatsuba.baseline import KaratsubaStats, number_base_bit_shift
 from karatsuba.memo_cache import MemoCache, canonical_pair
 from karatsuba.phase4_stats import Phase4MultiplicationStats
@@ -111,15 +111,14 @@ def execute_block_convolution(  # noqa: PLR0913, PLR0917
         centry = cache.get(val_u, val_v)
         if centry is not None:
             cprod = centry.product
+            work += centry.recompute_work
             ext_cached += 1
         else:
-            cprod = adaptive_multiply_iterative(
+            cprod, child_work = _multiply_miss(
                 val_u, val_v, cache, stats, synopsis=synopsis, toom3_min_bits=toom3_min_bits
             )
             newly_comp += 1
-            centry = cache.peek(val_u, val_v)
-        if centry is not None:
-            work += centry.recompute_work
+            work += child_work
 
         for shift_x, shift_y in shift_list:
             total_shift = shift_x + shift_y

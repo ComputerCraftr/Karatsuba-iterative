@@ -124,3 +124,17 @@ def test_hot_set_can_displace_a_previously_protected_group() -> None:
                     hits += 1
                 assert cache.charged_bytes <= cache.max_bytes
         assert hits == 48
+
+
+def test_phase4_work_survives_skipped_child_writes() -> None:
+    from karatsuba import BlockSpec, execute_block_convolution  # noqa: PLC0415
+
+    cache = BoundedMemoCache(max_bytes=10000, estimator=estimate, min_cache_bits=20, min_work=4)
+    x, y = (13 << 16) + 17, (19 << 16) + 23
+    blocks = (BlockSpec(0, 1), BlockSpec(1, 1))
+    assert execute_block_convolution(x, y, blocks, blocks, cache) == x * y
+    entry = cache.peek(x, y)
+    assert entry is not None
+    assert entry.recompute_work == 4
+    assert len(cache) == 1
+    assert cache.exec_probes == 4

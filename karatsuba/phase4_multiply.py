@@ -4,7 +4,7 @@
 from time import perf_counter_ns
 from typing import TYPE_CHECKING
 
-from karatsuba.adaptive_multiply import adaptive_multiply_iterative
+from karatsuba.adaptive_multiply import _multiply_miss
 from karatsuba.block_convolution import execute_block_convolution
 from karatsuba.phase4_planner import BlockConvolutionPlan, Phase4Planner
 from karatsuba.phase4_stats import Phase4MultiplicationStats
@@ -31,8 +31,7 @@ def phase4_multiply_iterative(  # noqa: PLR0913
         return 0
     negative = (multiplicand < 0) ^ (multiplier < 0)
     x, y = abs(multiplicand), abs(multiplier)
-    # On fallback the adaptive root owns the execution miss and its epoch.
-    entry = cache.get(x, y) if cache.peek(x, y) is not None else None
+    entry = cache.get(x, y)
     if entry is not None:
         return -entry.product if negative else entry.product
     plan = forced_plan
@@ -45,7 +44,7 @@ def phase4_multiply_iterative(  # noqa: PLR0913
             stats.block_planner_ns += perf_counter_ns() - start
             stats.block_searches += 1
     if plan is None:
-        product = adaptive_multiply_iterative(
+        product, _ = _multiply_miss(
             x, y, cache, stats, synopsis=synopsis, toom3_min_bits=toom3_min_bits
         )
     else:
