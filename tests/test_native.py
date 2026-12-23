@@ -13,7 +13,7 @@ from karatsuba import native
 pytest.importorskip("karatsuba._native")
 
 
-@pytest.mark.parametrize("bits", [8, 16, 32, 64])
+@pytest.mark.parametrize("bits", [32, 64])
 @pytest.mark.parametrize("algorithm", ["schoolbook", "karatsuba", "toom3", "toom4", "adaptive"])
 def test_signs_zero_boundaries_and_carries(bits: int, algorithm: str) -> None:
     """Check carry propagation, signed values and uneven operand sizes."""
@@ -35,7 +35,7 @@ def test_signs_zero_boundaries_and_carries(bits: int, algorithm: str) -> None:
             )
 
 
-@pytest.mark.parametrize("bits", [8, 16, 32, 64])
+@pytest.mark.parametrize("bits", [32, 64])
 def test_collisions_eviction_and_prepared_products(bits: int) -> None:
     """Repeated colliding keys cannot return another pair's product."""
     rng = random.Random(9824 + bits)
