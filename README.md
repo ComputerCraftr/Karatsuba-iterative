@@ -38,11 +38,37 @@ assert session.multiply(-y, x) == -x * y
 ```
 
 - `multiply` is stateless. Choose `schoolbook`, `karatsuba`, `toom3`, experimental `toom4`, or the default `adaptive`. The recursive modes fall back to simpler splits for uneven inputs. The minimum effective cutoff is one limb. Targets without unsigned 128-bit arithmetic use 32-bit limbs.
-- `Session` owns a FIFO cache. Both operands of a descendant must meet `floor` bits and `min_admit_limbs` limbs for probes and writes. Roots bypass those thresholds. Defaults are 256 entries, 8 MiB of operand and product data, a 256-bit floor and a 1,024-bit cutoff. `stats()["retained_bytes"]` excludes index storage, allocation overhead, packed values and scratch space.
+- `Session` owns a FIFO cache. Both operands of a descendant must meet `floor` bits and `min_admit_limbs` limbs for probes and writes. Roots bypass those thresholds by default. Set `gate_root_limbs=True` to apply the limb minimum at the root too. A nonzero `min_work` requires the product of the two limb counts to reach that value for both reads and writes at every depth. `direct_limb=True` selects a scalar loop on one-limb roots after any eligible lookup. Defaults are 256 entries, 8 MiB of operand and product data, a 256-bit floor and a 1,024-bit cutoff. `stats()["retained_bytes"]` excludes index storage, allocation overhead, packed values and scratch space.
 - `split` accepts `Fixed` (Karatsuba), `ExactOnly` (conventional Karatsuba or Toom-3 with exact lookups) and `AdaptiveMask` (also consider recent cached widths at eligible nodes). `admission` accepts `Always`, `DepthCapped` with inclusive `max_depth`, `SecondMiss` with approximate hash history, and `ReadOnly`. All hits require full operand equality. `freeze()` retains reads and disables writes. `clear()` resets entries and counters while preserving policy.
 - Python calls hold the GIL. C++ callers can share a frozen table via `MulContext::frozen_worker()` with separate scratch and counters per worker. These routines have data-dependent timing and memory access. Avoid using them for secret operands.
 
 See the [native measurements](benchmarks/results/native/README.md) for the costs of conversion, reuse and competing libraries.
+
+### Keep repeated products in native storage
+
+`Session.product` and `Session.product_view` require both operands to belong to the same session. On a cache hit, `product_view` can borrow an immutable allocation after full operand comparison. A miss returns an owned value. Evicted or cleared allocations still in use count as `pinned_bytes`. The total of those bytes and `retained_bytes` stays within `max_bytes`. Caller-owned inputs, copies and working storage are separate.
+
+For a chain of operations, intern each signed input once. The following example also imports a substitution product without converting the expanded value to a Python integer.
+
+```python
+from karatsuba.descriptors import DescriptorSession
+from karatsuba.handles import HandleSession
+from karatsuba.morphism import Morphism
+
+rules = Morphism(2, {0: (0, 1), 1: (1, 0)})
+plans = DescriptorSession(capacity=8, max_bytes=1 << 20)
+token = plans.intern(rules, (1,), 12, -19)
+values = HandleSession(descriptors=plans, max_bytes=1 << 20)
+word = values.from_descriptor(token)
+scale = values.intern(23)
+result = values.product(word, scale)
+assert values.product(scale, word) is result
+assert int(result) == -19 * 23 * rules.evaluate((1,), 12).value
+```
+
+Interning compares full values or prepared descriptions. Later calls authenticate the original token or value by owner and identity. Each session has its own retained payload budget, including externally pinned results. Descriptor accounting charges Python tuples and integers conservatively, even for repeated references. Handle accounting includes packed storage and integer keys. These limits exclude metadata, allocator overhead and temporary computation. Insufficient space raises `MemoryError`. Clear invalidates inputs for reuse while existing results remain convertible. Freeze disallows new admissions. Previously interned descriptors can still resolve lazily. The pure wheel uses Python integers for arithmetic.
+
+See the [work floor and handle measurements](benchmarks/results/cache-work/README.md) before choosing a floor. For `FactorBuckets`, `min_work` counts the sum of factor bit lengths with multiplicity within each bucket. Grouping and sorting still cost time when a bucket is skipped.
 
 ## Structured inputs and factor products
 
@@ -136,7 +162,7 @@ Both adaptive functions accept the same arguments and share `MemoCache` entries.
 ## Verification
 
 ```sh
-python -m mypy --strict karatsuba tests benchmarks
+python -m mypy --strict karatsuba tests benchmarks tools
 ruff check .
 ruff format --check .
 python -m pytest tests
@@ -149,3 +175,15 @@ Ruff enables all stable rules with documented exclusions for formatter conflicts
 See the [release audit and Toom-4 measurements](benchmarks/results/release/README.md) for the pinned cold comparison, bounded cache experiments and experimental dispatch results.
 
 The [cross-call audit](benchmarks/results/cross-call/README.md) measures two distinct multiplications starting with an empty cache and verifies which products the second call actually reused.
+
+### Native quality checks
+
+Install the Python 3.14 development headers, GCC and Clang with C++20 support, clang-format and clang-tidy 23.1.8, pkg-config and the Boost, GMP and FLINT development headers for the full Unix gate. The optional comparison libraries are independent of wheel dependencies.
+
+```sh
+python tools/check_native.py --compiler g++
+python tools/check_native.py --compiler clang++
+git config --local core.hooksPath .githooks
+```
+
+The hook runs on staged native or tooling changes and checks the working tree. Set `CXX` to select one compiler or `PYTHON` to select the interpreter. Each gate runs formatting, clang-tidy and an optimized warnings-as-errors compile in ordinary and forced 32-bit modes. On Windows use a Visual Studio developer shell and `python tools/check_native.py --compiler cl` for the extension units. That job skips the optional library benchmarks. Release builds retain their original optimization settings.
