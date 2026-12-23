@@ -5,6 +5,12 @@
 #ifdef KARATSUBA_BENCH_GMP
 #include <gmp.h>
 #endif
+#ifdef KARATSUBA_BENCH_FLINT
+#include <flint/fmpz.h>
+#ifndef KARATSUBA_BENCH_GMP
+#error FLINT benchmark requires GMP
+#endif
+#endif
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -92,16 +98,24 @@ int main(int argc, char** argv) {
         if (boost_integer(thread_result1) != bx * by || boost_integer(thread_result2) != bx * by) return 7;
         worker = item.name.starts_with("fixed-batch") ? batch.frozen_worker() : warm.frozen_worker();
 #ifdef KARATSUBA_BENCH_GMP
-        mpz_t gx, gy, gz;
-        mpz_inits(gx, gy, gz, nullptr);
+        mpz_t gx, gy, gz, expected_mpz;
+        mpz_inits(gx, gy, gz, expected_mpz, nullptr);
         mpz_import(gx, item.x.size(), -1, sizeof(Limb), 0, 0, item.x.data());
         mpz_import(gy, item.y.size(), -1, sizeof(Limb), 0, 0, item.y.data());
+        mpz_mul(expected_mpz, gx, gy);
+#endif
+#ifdef KARATSUBA_BENCH_FLINT
+        fmpz_t fx, fy, fz;
+        fmpz_init(fx); fmpz_init(fy); fmpz_init(fz);
+        fmpz_set_mpz(fx, gx); fmpz_set_mpz(fy, gy);
 #endif
         for (int round = 0; round < rounds; ++round) {
             Words result;
             cpp_int boost_result;
             const auto expected = bx * by;
-#ifdef KARATSUBA_BENCH_GMP
+#ifdef KARATSUBA_BENCH_FLINT
+            constexpr int arms = 8;
+#elif defined(KARATSUBA_BENCH_GMP)
             constexpr int arms = 6;
 #else
             constexpr int arms = 4;
@@ -131,18 +145,34 @@ int main(int argc, char** argv) {
                 else if (arm == 4) {
                     name = "gmp-prepared";
                     ns = measure([&] { mpz_mul(gz, gx, gy); });
-                    if (mpz_get_ui(gz) != static_cast<unsigned long>(item.x[0] * item.y[0])) return 6;
-                } else {
+                    if (mpz_cmp(gz, expected_mpz) != 0) return 6;
+                } else if (arm == 5) {
                     name = "gmp-conversion-arithmetic";
                     ns = measure([&] { mpz_import(gx, item.x.size(), -1, sizeof(Limb), 0, 0, item.x.data()); mpz_import(gy, item.y.size(), -1, sizeof(Limb), 0, 0, item.y.data()); mpz_mul(gz, gx, gy); });
-                    if (mpz_get_ui(gz) != static_cast<unsigned long>(item.x[0] * item.y[0])) return 6;
+                    if (mpz_cmp(gz, expected_mpz) != 0) return 6;
+                }
+#endif
+#ifdef KARATSUBA_BENCH_FLINT
+                else if (arm == 6) {
+                    name = "flint-prepared";
+                    ns = measure([&] { fmpz_mul(fz, fx, fy); });
+                    fmpz_get_mpz(gz, fz);
+                    if (mpz_cmp(gz, expected_mpz) != 0) return 8;
+                } else {
+                    name = "flint-conversion-arithmetic";
+                    ns = measure([&] { mpz_import(gx, item.x.size(), -1, sizeof(Limb), 0, 0, item.x.data()); mpz_import(gy, item.y.size(), -1, sizeof(Limb), 0, 0, item.y.data()); fmpz_set_mpz(fx, gx); fmpz_set_mpz(fy, gy); fmpz_mul(fz, fx, fy); });
+                    fmpz_get_mpz(gz, fz);
+                    if (mpz_cmp(gz, expected_mpz) != 0) return 8;
                 }
 #endif
                 std::cout << item.name << ',' << name << ',' << bits << ',' << round << ',' << ns << ',' << item.x[0] * item.y[0] << '\n';
             }
         }
+#ifdef KARATSUBA_BENCH_FLINT
+        fmpz_clear(fx); fmpz_clear(fy); fmpz_clear(fz);
+#endif
 #ifdef KARATSUBA_BENCH_GMP
-        mpz_clears(gx, gy, gz, nullptr);
+        mpz_clears(gx, gy, gz, expected_mpz, nullptr);
 #endif
     }
 }
