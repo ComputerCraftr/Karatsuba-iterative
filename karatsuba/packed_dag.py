@@ -22,7 +22,7 @@ type Word = tuple[int, ...]
 type Layer = list[tuple[Word, int]]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class PackedResult:
     """Keep exact input digit length independent from product limb count."""
 
