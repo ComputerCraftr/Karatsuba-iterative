@@ -40,3 +40,27 @@ def test_native_packed(radix: int, algorithm: str) -> None:
             pack(left, radix), pack(right, radix), radix=radix, algorithm=algorithm
         )
         assert unpack(result, radix) == left * right
+
+
+@pytest.mark.parametrize("radix", [2, 3, 7, 10, 12, 10**9, 10**18])
+@pytest.mark.parametrize("algorithm", ["schoolbook", "karatsuba", "toom3"])
+def test_native_packed_64(radix: int, algorithm: str) -> None:
+    pytest.importorskip("karatsuba._radix")
+    from karatsuba.radix import multiply_packed  # noqa: PLC0415
+
+    rng = random.Random(92)
+    for _ in range(15):
+        left, right = rng.getrandbits(700), rng.getrandbits(680)
+        try:
+            result = multiply_packed(
+                pack(left, radix, 64),
+                pack(right, radix, 64),
+                radix=radix,
+                algorithm=algorithm,
+                bits=64,
+            )
+        except ValueError as exc:
+            if "require 128-bit" in str(exc):
+                pytest.skip("compiler has no 128-bit integer support")
+            raise
+        assert unpack(result, radix, 64) == left * right

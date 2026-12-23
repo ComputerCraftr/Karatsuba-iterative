@@ -6,7 +6,6 @@ from __future__ import annotations
 from collections import OrderedDict
 
 _MIN_RADIX = 2
-_PACKED_BITS = 32
 
 
 def pack_parameters(radix: int, bits: int = 32) -> tuple[int, int]:
@@ -153,11 +152,8 @@ def multiply_packed(  # noqa: PLR0913
     """Multiply packed limbs using the optional native extension."""
     from karatsuba import _radix  # type: ignore[attr-defined]  # noqa: PLC0415
 
-    if bits != _PACKED_BITS:
-        msg = "native radix currently supports 32-bit limbs only"
-        raise ValueError(msg)
     base, exponent = pack_parameters(radix, bits)
     if not exponent:
-        msg = "radix does not fit a 32-bit packed limb"
+        msg = "radix does not fit the selected packed limb"
         raise ValueError(msg)
-    return tuple(_radix.multiply(x, y, base, cutoff, algorithm))
+    return tuple(_radix.multiply(x, y, base, cutoff, algorithm, bits))
