@@ -63,13 +63,15 @@ def product(  # noqa: C901
 
 
 def verify_factorization(  # noqa: C901, PLR0911, PLR0912
-    n: int, factors: Iterable[tuple[int, int]]
+    n: int, factors: Iterable[Iterable[int]]
 ) -> bool:
     """Check exact equality with a product of nonnegative integer powers."""
     if not isinstance(n, int):
         msg = "n must be an integer"
         raise TypeError(msg)
-    terms = list(factors)
+    if _native is not None:
+        return bool(_native.verify_factorization(n, factors))
+    terms = [tuple(term) for term in factors]
     for base, exponent in terms:
         if not isinstance(base, int) or not isinstance(exponent, int):
             msg = "bases and exponents must be integers"
@@ -112,6 +114,4 @@ def verify_factorization(  # noqa: C901, PLR0911, PLR0912
         residue = (residue * pow(base, exponent, 1 << 64)) & ((1 << 64) - 1)
     if residue != n % (1 << 64):
         return False
-    if _native is not None:
-        return bool(_native.verify_factorization(n, terms))
     return product(pow(base, exponent) for base, exponent in terms) == n

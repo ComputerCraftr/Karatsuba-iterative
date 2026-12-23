@@ -69,3 +69,9 @@ def test_native_verification_if_available() -> None:
         assert native.verify_factorization(value, factors)
         assert not native.verify_factorization(value + 1, factors)
     assert not native.verify_factorization(1, [(6, 10**30)])
+
+
+def test_generator_pairs_and_validation_before_zero() -> None:
+    assert verify_factorization(-108, (iter(pair) for pair in [(2, 2), (-3, 3)]))
+    with pytest.raises(ValueError, match="nonnegative"):
+        verify_factorization(0, [(0, 1), (2, -1)])
