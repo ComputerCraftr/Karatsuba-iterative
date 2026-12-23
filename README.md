@@ -2,7 +2,7 @@
 
 This Python implementation multiplies signed integers with Karatsuba and Toom-3. The recursive and iterative adaptive engines can reuse products from earlier calls and from other branches of the same calculation.
 
-For ordinary independent integers, Python's built-in multiplication was fastest in the [recorded measurements](benchmarks/results/README.md). Use this package to study split selection, reuse and arithmetic work.
+Among the pure Python engines on ordinary independent integers, Python's built-in multiplication was fastest in the [recorded measurements](benchmarks/results/README.md). Use this package to study split selection, reuse and arithmetic work.
 
 ## Setup
 
@@ -13,6 +13,36 @@ python3.14 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-dev.txt
 ```
+
+## Optional native wheel
+
+Build with CPython 3.14 development headers and a C++20 compiler. The core has no external arithmetic dependencies. Run the installed package outside the checkout or use isolated mode to avoid shadowing it with the source package.
+
+```sh
+KARATSUBA_REQUIRE_NATIVE=1 python -m pip install .
+python -I -c "from karatsuba.native import Session; print(Session().stats()['limb_bits'])"
+```
+
+Use `KARATSUBA_PURE=1` to build a portable Python wheel. Without the extension, the native API uses Python multiplication and returns empty session statistics. The original Python engines and their caches remain independent.
+
+```python
+from karatsuba.native import Session, multiply
+
+x, y = (1 << 8192) - 1, -(1 << 4096) + 3
+assert multiply(x, y, algorithm="karatsuba") == x * y
+session = Session(bits=64, cutoff=1024, floor=1024, max_bytes=1 << 20)
+left = session.pack(x)
+assert int(session.product(left, session.pack(y))) == x * y
+session.freeze()
+assert session.multiply(-y, x) == -x * y
+```
+
+- `multiply` is stateless. Choose `schoolbook`, `karatsuba`, `toom3`, experimental `toom4`, or the default `adaptive`. The recursive modes fall back to simpler splits for uneven inputs. The minimum effective cutoff is one limb. Targets without unsigned 128-bit arithmetic use 32-bit limbs.
+- `Session` owns a FIFO cache. Both operands of a descendant must meet `floor` bits and `min_admit_limbs` limbs for probes and writes. Roots bypass those thresholds. Defaults are 256 entries, 8 MiB of operand and product data, a 256-bit floor and a 1,024-bit cutoff. `stats()["retained_bytes"]` excludes index storage, allocation overhead, packed values and scratch space.
+- `split` accepts `Fixed` (Karatsuba), `ExactOnly` (conventional Karatsuba or Toom-3 with exact lookups) and `AdaptiveMask` (also consider recent cached widths at eligible nodes). `admission` accepts `Always`, `DepthCapped` with inclusive `max_depth`, `SecondMiss` with approximate hash history, and `ReadOnly`. All hits require full operand equality. `freeze()` retains reads and disables writes. `clear()` resets entries and counters while preserving policy.
+- Python calls hold the GIL. C++ callers can share a frozen table via `MulContext::frozen_worker()` with separate scratch and counters per worker. These routines have data-dependent timing and memory access. Avoid using them for secret operands.
+
+See the [native measurements](benchmarks/results/native/README.md) for the costs of conversion, reuse and competing libraries.
 
 ## Reuse a product
 
