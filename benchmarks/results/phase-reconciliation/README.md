@@ -192,7 +192,7 @@ Fresh starts empty per call. Primed executes each case's seed calls outside
 timing and retains subsequent writes. Stream starts empty once per case.
 G's primed hits are the producer roots. Passing the resulting integer onward
 gave no automatic reuse. J primes the common square without exposing a factor
-graph. F does not invoke the separate interior planner.
+graph. F does not invoke the separate interior planner. The matrix covers the four stated adaptive engines only. It does not benchmark every algorithm on every case.
 
 The table below gives median summed public-call milliseconds across 132
 calls per trial, alternating signed operand order. Each case used 12 pairs
@@ -244,9 +244,7 @@ observed hits. Only the separately timed control tests the wall-time claim.
 On the smaller four-product replay at cutoff 16 the same comparison gave
 14.97, 21.94 and 17.22 ms. Search still lost to bypass on replay. The
 central warm fixture produced no accepted plans and took 0.97, 1.00 and
-1.00 ms. Keep this control outside production. The remaining regression
-test is a changing live cache with ordinary eviction and recovery after
-a losing interval. Forced replay alone cannot establish that crossover.
+1.00 ms. Keep this control outside production. The live experiment below tests ordinary eviction and recovery after a losing interval.
 
 Run `python -m benchmarks.stream_matrix "$out/profiles/$engine-$cutoff.json"`
 for each backend and cutoff above, redirecting stdout to an external CSV.
@@ -255,3 +253,50 @@ followed by the checkout for benchmark sources. The driver rejects mismatched
 limb widths. Run `python -m benchmarks.yield_breaker "$out/profiles"` once
 with the iterative 16 and 128 profiles. The new receipts are in the external
 `stream-f97c887` archive with a checksum manifest.
+
+## Live eviction and recovery
+
+The [live benchmark](../../live_yield.py) at `ceac1d0` kept one writable 64 KiB
+FIFO and one breaker window per trial. Every arm started empty. Six hot
+requests preceded an unrelated scan and eight requests with a new hot set.
+Each hot request computed four producer pairs through the adaptive API before
+using the products as interior blocks of a distinct signed root. Timings include
+producers, consumers and policy bookkeeping. The scan used 25 small or nine
+large roots, enough to verify that every original hot key was gone. No cache
+reset, manual insertion or forced miss occurred. Each cutoff used a freshly
+calibrated iterative profile with the indicated experimental admission floor.
+
+Median total milliseconds over eight rotated and reversed trials with four
+paired seeds, using the same 20% planning budget as the snapshot experiment.
+
+| Cutoff / floor in bits | Search off | Always search | Acceptance breaker | Yield breaker |
+|---|---:|---:|---:|---:|
+| 16 / 512 | 41.51 | 40.56 | 39.19 | 39.34 |
+| 128 / 7,680 | 68.60 | 100.71 | 99.28 | 89.07 |
+
+At floor 512 the yield breaker recovered by request two in all eight trials,
+executing 220 of 256 possible prior block hits during recovery. It beat
+bypass eight times and acceptance twice. At floor 7,680 it beat acceptance
+eight times and bypass zero times. Both breakers missed all 256 recovery
+opportunities despite four live keys at each retry. Writes during execution
+can evict a planned key before its lookup. Always searching captured all 256
+but paid more to replenish and retain the blocks. Recovery counts require
+the same entry object present before the consumer to register an execution hit.
+
+**Keep both adaptive breaker experiments opt-in.** The new yield rule had
+no consistent advantage over the best simpler alternative. Production dispatch
+is unchanged. Further lookahead, graph integration and broader tuning remain
+deferred pending evidence of a net benefit.
+
+From the repository root, choose an external output directory as above and run
+each pair serially. The external `live-ddcf0e7` archive contains the profiles,
+per-call samples, summary script and SHA-256 manifest.
+
+```sh
+export PYTHONHASHSEED=0
+for pair in 16-512 128-7680; do
+  python -m benchmarks.calibrate_runtime_costs "$out/$pair.json" \
+    --cutoff "${pair%-*}" --floor "${pair#*-}"
+  python -m benchmarks.live_yield "$out/$pair.json" > "$out/$pair.csv"
+done
+```
