@@ -80,3 +80,48 @@ def test_native_full_carry_chains(bits: int, algorithm: str) -> None:
         raise
     value = sum(limb * base**i for i, limb in enumerate(limbs))
     assert sum(limb * base**i for i, limb in enumerate(result)) == value * value
+
+
+@pytest.mark.parametrize("bits", [32, 64])
+def test_native_adaptive_opaque_cache(bits: int) -> None:
+    native = pytest.importorskip("karatsuba._radix")
+    radix = 7
+    base, _ = pack_parameters(radix, bits)
+    try:
+        cache = native.create_cache(base, bits, 8)
+    except ValueError as exc:
+        if bits == 64 and "require 128-bit" in str(exc):
+            pytest.skip("compiler has no 128-bit integer support")
+        raise
+    rng = random.Random(881)
+    for _ in range(40):
+        left, right = rng.getrandbits(550), rng.getrandbits(510)
+        a, b = pack(left, radix, bits), pack(right, radix, bits)
+        for x, y in ((a, b), (b, a)):
+            result = native.multiply(x, y, base, 2, "adaptive", bits, cache)
+            assert unpack(result, radix, bits) == left * right
+    with pytest.raises(ValueError, match="context mismatch"):
+        native.multiply((1,), (2,), base - 1, 2, "adaptive", bits, cache)
+    with pytest.raises(ValueError, match="invalid radix cache"):
+        native.create_cache(base, bits, -1)
+    with pytest.raises(ValueError, match="PyCapsule"):
+        native.multiply((1,), (2,), base, 2, "adaptive", bits, {})
+
+
+def test_native_adaptive_prior_hits_and_shift() -> None:
+    native = pytest.importorskip("karatsuba._radix")
+    base = 10**9
+    cache = native.create_cache(base, 32, 128)
+    low_x, low_y = (101, 202, 303, 404), (505, 606, 707, 808)
+    native.multiply(low_x, low_y, base, 2, "adaptive", 32, cache)
+    x = (*low_x, 71, 72, 73, 74, 75, 76)
+    y = (*low_y, 81, 82, 83, 84, 85, 86)
+    actual = native.multiply(x, y, base, 2, "adaptive", 32, cache)
+    assert sum(v * base**i for i, v in enumerate(actual)) == (
+        sum(v * base**i for i, v in enumerate(x)) * sum(v * base**i for i, v in enumerate(y))
+    )
+    stats = native.stats(cache)
+    assert stats["calls"] == 2
+    assert stats["prior_hits"] >= 1
+    assert stats["shifted"] >= 1
+    assert stats["karatsuba"] + stats["toom3"] > 0
