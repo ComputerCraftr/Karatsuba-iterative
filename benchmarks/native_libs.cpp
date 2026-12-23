@@ -70,7 +70,9 @@ int main(int argc, char** argv) {
         auto bx = boost_integer(item.x), by = boost_integer(item.y);
         Engine cold(0, 256, 1024, 64), warm(256, 256, 1024, 64);
         // Prime with related operands, then freeze the worker cache.
-        auto seed = warm.run(item.x, dataset.front().y, "adaptive");
+        Words seed_x = item.x;
+        seed_x.back() ^= Limb(1) << 62;
+        auto seed = warm.run(seed_x, item.y, "adaptive");
         (void)seed;
         warm.admission = "ReadOnly";
 #ifdef KARATSUBA_BENCH_GMP
