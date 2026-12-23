@@ -137,11 +137,17 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915
         msg = f"compiler not found: {args.compiler}"
         raise SystemExit(msg)
     is_msvc = Path(compiler).stem.lower() == "cl"
+    if is_msvc:
+        flags.remove("-fPIC")
     warnings = [] if is_msvc else portable_warnings(compiler)
     owner_map = {
         "bridge.hpp": root / "native" / "module.cpp",
         "kernel.hpp": root / "native" / "module.cpp",
     }
+    for path in files:
+        if path.suffix == ".hpp" and path.name not in owner_map:
+            msg = f"no owning translation unit registered for {path}"
+            raise SystemExit(msg)
     units = list(dict.fromkeys(owner_map.get(path.name, path) for path in files))
     with tempfile.TemporaryDirectory() as tmp:
         for path in units:
