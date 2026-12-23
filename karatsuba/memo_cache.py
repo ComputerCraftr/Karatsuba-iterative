@@ -51,6 +51,7 @@ class MemoCache:
         self.plan_hits: int = 0
         self.weighted_work_avoided: int = 0
         self.access_epoch: int = 0
+        self.generation = 0
         self.total_retained_bytes: int = 0
 
     def peek(self, x: int, y: int) -> MemoEntry | None:
@@ -131,6 +132,7 @@ class MemoCache:
     def clear_entries(self) -> None:
         """Discard entries without resetting probe counts."""
         self._entries.clear()
+        self.generation += 1
         self.total_retained_bytes = 0
 
     def reset_metrics(self) -> None:

@@ -170,3 +170,47 @@ def test_safety_caps_precede_indexing_and_profile_fallback() -> None:
     assert Phase4Planner(profile=profile()).plan(1 << 16384, x, cache) is None
     with pytest.raises(ValueError, match="budget"):
         Phase4Planner(budget_fraction=float("nan"))
+
+
+def test_circuit_bypass_retry_and_cache_epoch() -> None:
+    from karatsuba.phase4_circuit import Phase4Circuit  # noqa: PLC0415
+
+    cache = MemoCache()
+    circuit = Phase4Circuit(profile(), misses=1, retry=2, capacity=1)
+    for _ in range(4):
+        assert circuit.plan(103, 99, cache) is None
+    assert (circuit.attempts, circuit.bypasses) == (2, 2)
+    cache.clear_entries()
+    assert circuit.plan(103, 99, cache) is None
+    assert circuit.attempts == 3
+    assert circuit.plan(103, 99, MemoCache()) is None
+    assert circuit.attempts == 4
+    with pytest.raises(ValueError, match="positive"):
+        Phase4Circuit(profile(), retry=0)
+
+
+def test_matched_tree_and_exact_only_second_call() -> None:
+    from benchmarks.cross_call import make_case  # noqa: PLC0415
+    from benchmarks.matched_exact import Counts, multiply  # noqa: PLC0415
+    from karatsuba import PlannerCacheSynopsis  # noqa: PLC0415
+
+    case = make_case(4096, "low", 17001)
+    for tree, expected in (("k2", 15), ("mixed", 25)):
+        counts = Counts()
+        cache = MemoCache(cutoff_bits=1024)
+        public = MemoCache(cutoff_bits=1024)
+        for idx, (x, y) in enumerate((case.first, case.second)):
+            assert multiply(x, y, cache, tree=tree, reads=True, writes=True, counts=counts) == x * y
+            assert (
+                adaptive_multiply_iterative(
+                    x,
+                    y,
+                    public,
+                    synopsis=PlannerCacheSynopsis(()),
+                    toom3_min_bits=512 if tree == "mixed" else 1000000,
+                )
+                == x * y
+            )
+            assert cache.entries_snapshot() == public.entries_snapshot()
+            if idx == 0:
+                assert counts.leaves == expected
