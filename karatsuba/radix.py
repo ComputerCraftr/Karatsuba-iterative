@@ -223,8 +223,51 @@ def multiply_packed(  # noqa: PLR0913
     if cutoff < 1 or algorithm not in {"schoolbook", "karatsuba", "toom3", "adaptive"}:
         msg = "invalid packed algorithm or cutoff"
         raise ValueError(msg)
-    if _native is not None and algorithm != "adaptive":
+    if _native is not None:
         return tuple(_native.multiply(x, y, base, cutoff, algorithm, bits))
     left, right = unpack(x, radix, bits), unpack(y, radix, bits)
     result = multiply(left, right, radix=base, algorithm=algorithm, cutoff=cutoff)
     return pack(result, radix, bits)
+
+
+class PackedSession:
+    """Own a single radix, limb representation and exact adaptive product cache."""
+
+    def __init__(
+        self, radix: int, *, bits: int = 32, capacity: int = 128, cutoff: int = 12
+    ) -> None:
+        """Configure an aligned split cutoff measured in packed limbs."""
+        base, size = pack_parameters(radix, bits)
+        if not size or not 0 <= capacity <= 1024 or not 1 <= cutoff <= (1 << 32) - 1:  # noqa: PLR2004
+            msg = "invalid packed radix, capacity or cutoff"
+            raise ValueError(msg)
+        self._radix, self._bits, self._base, self._cutoff = radix, bits, base, cutoff
+        self._session = _native.create_cache(base, bits, capacity) if _native else None
+        self._fallback = RadixSession(base, capacity=capacity, cutoff=cutoff)
+
+    def product(self, x: tuple[int, ...], y: tuple[int, ...]) -> tuple[int, ...]:
+        """Reuse complete unsigned magnitudes inside this context only."""
+        if _native:
+            return tuple(
+                _native.multiply(
+                    x, y, self._base, self._cutoff, "adaptive", self._bits, self._session
+                )
+            )
+        value = self._fallback.multiply(
+            unpack(x, self._radix, self._bits), unpack(y, self._radix, self._bits)
+        )
+        return pack(value, self._radix, self._bits)
+
+    def multiply(self, x: int, y: int) -> int:
+        """Convert signed integers at the call boundaries."""
+        limbs = self.product(
+            pack(abs(x), self._radix, self._bits), pack(abs(y), self._radix, self._bits)
+        )
+        value = unpack(limbs, self._radix, self._bits)
+        return -value if (x < 0) != (y < 0) else value
+
+    def stats(self) -> dict[str, int]:
+        """Report counters for this session."""
+        if _native:
+            return dict(_native.stats(self._session))
+        return {"hits": self._fallback.hits, "shifted": self._fallback.shifts}

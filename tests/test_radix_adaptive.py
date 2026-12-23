@@ -30,3 +30,16 @@ def test_packed_api() -> None:
         a, b = 3**1000 + 5, 3**1024 - 1
         result = multiply_packed(pack(a, 3), pack(b, 3), radix=3, algorithm=mode)
         assert unpack(result, 3) == a * b
+
+
+@pytest.mark.parametrize("base", [2, 3, 7, 10, 12, 10**9])
+def test_packed_signed_context(base: int) -> None:
+    from karatsuba.radix import PackedSession  # noqa: PLC0415
+
+    session = PackedSession(base)
+    x, y = (1 << 2000) - 1, (1 << 2400) + 15
+    assert session.multiply(-x, y) == -x * y
+    hits = session.stats()["hits"]
+    assert session.multiply(y, x) == x * y
+    assert session.stats()["hits"] == hits + 1
+    assert PackedSession(base).stats()["hits"] == 0
