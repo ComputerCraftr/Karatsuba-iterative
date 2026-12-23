@@ -26,6 +26,7 @@ MAX_BLOCKS_PER_OPERAND = 8
 MAX_BLOCK_PRODUCTS = 64
 PARTITION_BEAM_WIDTH = 4
 _MAX_INDEX_ENTRIES = 4096
+_MAX_PAIR_CHECKS = 256
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,16 +145,22 @@ class Phase4Planner:
         x_matches = index.discover_matches(x, expired=expired if profile else None)
         y_matches = index.discover_matches(y, expired=expired if profile else None)
 
+        if profile and len(x_matches) * len(y_matches) > _MAX_PAIR_CHECKS:
+            return None
         product_hits: list[ProductHit] = []
         for mx in x_matches:
             if profile and self.clock_ns() > deadline:
                 return None
             for my in y_matches:
                 if cache.peek(mx.value, my.value) is not None:
-                    saved_w = estimate_cold_work_from_bits(
-                        mx.limb_count * number_base_bit_shift,
-                        my.limb_count * number_base_bit_shift,
-                        cutoff,
+                    saved_w = (
+                        profile.price(mx.value, my.value)
+                        if profile
+                        else estimate_cold_work_from_bits(
+                            mx.limb_count * number_base_bit_shift,
+                            my.limb_count * number_base_bit_shift,
+                            cutoff,
+                        )
                     )
                     product_hits.append(
                         ProductHit(

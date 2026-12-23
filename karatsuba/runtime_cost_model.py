@@ -24,7 +24,7 @@ WIDTHS = (16, 128, 256, 512, 1024, 2048, 4096, 8192, 16384)
 
 def _environment() -> list[str]:
     return [
-        "iterative-v3",
+        "phase4-v3",
         sys.implementation.name,
         platform.python_version(),
         sys.platform,

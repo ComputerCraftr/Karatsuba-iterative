@@ -1,4 +1,4 @@
-"""Measure the installed iterative kernel and block costs on this interpreter."""
+"""Measure one backend and the Python block planner on this interpreter."""
 
 import argparse
 import random

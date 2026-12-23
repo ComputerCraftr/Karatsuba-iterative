@@ -46,7 +46,7 @@ def main() -> None:
         )
         for bits in (1024, 1536, 2048, 4096):
             x, y = (rng.getrandbits(bits) | (1 << (bits - 1)) for _ in range(2))
-            mask = (1 << (bits // 3)) - 1
+            mask = (1 << (((bits + 47) // 48) * 16)) - 1
             block = (x & mask, y & mask)
             for workload in ("cold", "warm-low"):
                 for iteration in range(args.rounds):

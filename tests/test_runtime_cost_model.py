@@ -9,6 +9,7 @@ import pytest
 from karatsuba import (
     BlockSpec,
     MemoCache,
+    MemoEntry,
     Phase4MultiplicationStats,
     Phase4Planner,
     SubrangeIndex,
@@ -214,3 +215,20 @@ def test_matched_tree_and_exact_only_second_call() -> None:
             assert cache.entries_snapshot() == public.entries_snapshot()
             if idx == 0:
                 assert counts.leaves == expected
+
+
+def test_dense_postings_reject_before_cross_product() -> None:
+    class CountingCache(MemoCache):
+        checks = 0
+
+        def peek(self, x: int, y: int) -> MemoEntry | None:
+            self.checks += 1
+            return super().peek(x, y)
+
+    cache = CountingCache()
+    for width in range(1, 10):
+        value = (1 << (width * 16)) - 1
+        cache.insert(value, value, value * value, 1)
+    x = (1 << 4096) - 1
+    assert Phase4Planner(profile=profile(), clock_ns=lambda: 0).plan(x, x, cache) is None
+    assert cache.checks < 64
