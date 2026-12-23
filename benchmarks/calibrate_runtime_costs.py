@@ -28,11 +28,16 @@ def _time(call: Callable[[], object]) -> int:
     return perf_counter_ns() - start
 
 
-def calibrate(cutoff: int, rounds: int = 5, engine: str = "iterative") -> RuntimeCostProfile:
+def calibrate(
+    cutoff: int, rounds: int = 5, engine: str = "iterative", *, floor: int | None = None
+) -> RuntimeCostProfile:
     """Use fresh caches, exact operand widths and independent deterministic inputs."""
     rng = random.Random(42)
     native = engine.startswith("native")
     bits = 32 if engine == "native32" else 64
+    if native and floor is not None:
+        msg = "custom floors are supported for Python profiles only"
+        raise ValueError(msg)
     if native and (Session().stats().get("limb_bits") != bits or cutoff < bits):
         msg = "select a matching installed native wheel and supported cutoff"
         raise ValueError(msg)
@@ -50,7 +55,7 @@ def calibrate(cutoff: int, rounds: int = 5, engine: str = "iterative") -> Runtim
                 start = perf_counter_ns()
                 result = session.multiply(x, y)
             else:
-                fresh = MemoCache(cutoff_bits=cutoff)
+                fresh = MemoCache(cutoff_bits=cutoff, min_cache_bits=floor)
                 start = perf_counter_ns()
                 result = kernel(x, y, fresh)
             samples.append(perf_counter_ns() - start)
@@ -61,7 +66,7 @@ def calibrate(cutoff: int, rounds: int = 5, engine: str = "iterative") -> Runtim
     for i, a in enumerate(WIDTHS):
         for j, b in enumerate(WIDTHS[i:], i):
             grid[i][j] = grid[j][i] = measure(a, b)
-    cache = MemoCache(cutoff_bits=cutoff)
+    cache = MemoCache(cutoff_bits=cutoff, min_cache_bits=floor)
     a, b = operand(512), operand(512)
     cache.insert(a, b, a * b, 1)
     index = SubrangeIndex(cache)
@@ -95,11 +100,12 @@ def main() -> None:
     parser.add_argument(
         "--engine", choices=["iterative", "recursive", "native64", "native32"], default="iterative"
     )
+    parser.add_argument("--floor", type=int)
     parser.add_argument("--rounds", type=int, default=5)
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("positive rounds required")
-    calibrate(args.cutoff, args.rounds, args.engine).save(args.output)
+    calibrate(args.cutoff, args.rounds, args.engine, floor=args.floor).save(args.output)
 
 
 if __name__ == "__main__":

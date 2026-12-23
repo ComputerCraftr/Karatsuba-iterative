@@ -41,15 +41,12 @@ class Window:
             self.failures = 1
 
 
-class Meter(SnapshotWarmView):
-    """Charge planning peeks separately from executed keys, with optional forced misses."""
+class ReadMeter(MemoCache):
+    """Observe planner inspections and actual execution hits in either cache."""
 
-    def __init__(self, source: MemoCache, *, replay: bool) -> None:
-        """Create a read-only copy with independent counters."""
-        super().__init__(source)
-        self.replay = replay
-        self.peeks = 0
-        self.executed: list[MemoEntry] = []
+    replay: bool
+    peeks: int
+    executed: list[MemoEntry]
 
     def peek(self, x: int, y: int) -> MemoEntry | None:
         """Count exact inspections, including the planner's unrecorded peeks."""
@@ -66,6 +63,17 @@ class Meter(SnapshotWarmView):
         if entry is not None and not is_plan_probe:
             self.executed.append(entry)
         return entry
+
+
+class Meter(ReadMeter, SnapshotWarmView):
+    """Charge planning peeks separately from executed keys, with optional forced misses."""
+
+    def __init__(self, source: MemoCache, *, replay: bool) -> None:
+        """Create a read-only copy with independent counters."""
+        super().__init__(source)
+        self.replay = replay
+        self.peeks = 0
+        self.executed: list[MemoEntry] = []
 
 
 class Trial(Phase4Planner):
@@ -88,8 +96,8 @@ class Trial(Phase4Planner):
         toom3_min_bits: int = 512,
     ) -> BlockConvolutionPlan | None:
         """Meter search peeks and elapsed planning time only during sampled requests."""
-        assert isinstance(cache, Meter)
-        if self.arm == "off" or not self.window.sample():
+        assert isinstance(cache, ReadMeter)
+        if self.arm == "off" or (self.arm != "always" and not self.window.sample()):
             return None
         self.sampled = 1
         before = cache.peeks
@@ -100,7 +108,7 @@ class Trial(Phase4Planner):
         self.accepted = int(plan is not None)
         return plan
 
-    def measure(self, pair: tuple[int, int], cache: Meter) -> list[int]:
+    def measure(self, pair: tuple[int, int], cache: ReadMeter) -> list[int]:
         """Run one signed call and charge only hits after an accepted search."""
         assert self.profile is not None
         self.spent = self.probes = self.sampled = self.accepted = 0
