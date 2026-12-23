@@ -27,9 +27,11 @@ def main() -> None:
     if args.rounds < 1:
         parser.error("rounds must be positive")
     profile = RuntimeCostProfile.load(args.profile)
+    if profile.engine != "recursive":
+        parser.error("recursive profile required")
     rng = random.Random(args.seed)
     with args.output.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.writer(stream)
+        writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(
             (
                 "bits",
