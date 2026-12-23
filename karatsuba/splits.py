@@ -59,6 +59,7 @@ def choose_split(  # noqa: PLR0913, C901 -- score one bounded set per node
     toom3_min_bits: int,
     *,
     stats: KaratsubaStats | None = None,
+    record_probes: bool = True,
 ) -> tuple[int, int]:
     """Choose an algorithm and shift for positive, non-base operands.
 
@@ -88,7 +89,7 @@ def choose_split(  # noqa: PLR0913, C901 -- score one bounded set per node
             return None
         key = (a, b) if a <= b else (b, a)
         if key not in probes:
-            probes[key] = cache.get(a, b, is_plan_probe=True)
+            probes[key] = cache.get(a, b, is_plan_probe=True) if record_probes else cache.peek(a, b)
         return probes[key]
 
     best = fallback

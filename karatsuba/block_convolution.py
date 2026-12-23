@@ -4,11 +4,15 @@ Irregular Block Partitioning, Sparse Block Matrix DAG Convolution, and Reconstru
 """
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from karatsuba.adaptive_multiply import adaptive_multiply_iterative
 from karatsuba.baseline import KaratsubaStats, number_base_bit_shift
 from karatsuba.memo_cache import MemoCache, canonical_pair
 from karatsuba.phase4_stats import Phase4MultiplicationStats
+
+if TYPE_CHECKING:
+    from karatsuba.planner import PlannerCacheSynopsis
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +69,9 @@ def execute_block_convolution(  # noqa: PLR0913, PLR0917
     y_specs: tuple[BlockSpec, ...],
     cache: MemoCache,
     stats: KaratsubaStats | None = None,
+    *,
+    synopsis: PlannerCacheSynopsis | None = None,
+    toom3_min_bits: int = 512,
 ) -> int:
     """Execute irregular block convolution over operand partitions."""
     bx, by = abs(x).bit_length(), abs(y).bit_length()
@@ -84,6 +91,8 @@ def execute_block_convolution(  # noqa: PLR0913, PLR0917
 
     for spec_x, val_x in x_blocks:
         for spec_y, val_y in y_blocks:
+            if not val_x or not val_y:
+                continue
             cpair = canonical_pair(val_x, val_y)
             shifts = (
                 spec_x.start_limb * number_base_bit_shift,
@@ -99,15 +108,14 @@ def execute_block_convolution(  # noqa: PLR0913, PLR0917
     work = 0
 
     for (val_u, val_v), shift_list in pair_cells.items():
-        if val_u == 0 or val_v == 0:
-            continue
-
         centry = cache.get(val_u, val_v)
         if centry is not None:
             cprod = centry.product
             ext_cached += 1
         else:
-            cprod = adaptive_multiply_iterative(val_u, val_v, cache, stats)
+            cprod = adaptive_multiply_iterative(
+                val_u, val_v, cache, stats, synopsis=synopsis, toom3_min_bits=toom3_min_bits
+            )
             newly_comp += 1
             centry = cache.peek(val_u, val_v)
         if centry is not None:

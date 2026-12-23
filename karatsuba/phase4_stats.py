@@ -17,3 +17,5 @@ class Phase4MultiplicationStats(HybridMultiplicationStats):
     unique_product_nodes: int = 0
     externally_cached_product_nodes: int = 0
     newly_computed_product_nodes: int = 0
+    block_planner_ns: int = 0
+    block_searches: int = 0
