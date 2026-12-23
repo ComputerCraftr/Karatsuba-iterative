@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, SupportsInt
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
 
 class PackedProduct(Protocol):
@@ -28,6 +28,10 @@ class Summary:
 
     value: int
     length: int
+
+
+type SummaryVisit = Callable[[int, int, SummaryVisit], Summary]
+type ProductVisit = Callable[[int, int, ProductVisit], tuple[int, int, int]]
 
 
 class Morphism:
@@ -85,7 +89,7 @@ class Morphism:
                 length += part.length
             return Summary(value, length)
 
-        def symbol(digit: int, level: int) -> Summary:
+        def symbol(digit: int, level: int, visit: SummaryVisit) -> Summary:
             key = digit, level
             if key not in cache:
                 if level == 0:
@@ -93,13 +97,16 @@ class Morphism:
                     cache[key] = Summary(encoded if modulus is None else encoded % modulus, 1)
                 else:
                     cache[key] = join(
-                        [symbol(child, level - 1) for child in self.rules.get(digit, (digit,))]
+                        [
+                            visit(child, level - 1, visit)
+                            for child in self.rules.get(digit, (digit,))
+                        ]
                     )
             return cache[key]
 
         for digit in word:
             self._check_digit(digit)
-        return join([symbol(digit, depth) for digit in word])
+        return join([symbol(digit, depth, symbol) for digit in word])
 
     def multiply(
         self, left: Sequence[int], right: Sequence[int], depth: int, *, modulus: int | None = None
@@ -157,7 +164,7 @@ class Morphism:
                 length += child_length
             return value, length, factor
 
-        def symbol(digit: int, level: int) -> tuple[int, int, int]:
+        def symbol(digit: int, level: int, visit: ProductVisit) -> tuple[int, int, int]:
             key = digit, level
             if key not in cache:
                 if level == 0:
@@ -170,13 +177,16 @@ class Morphism:
                     )
                 else:
                     cache[key] = join(
-                        [symbol(child, level - 1) for child in self.rules.get(digit, (digit,))]
+                        [
+                            visit(child, level - 1, visit)
+                            for child in self.rules.get(digit, (digit,))
+                        ]
                     )
             return cache[key]
 
         for digit in word:
             self._check_digit(digit)
-        value, length, _ = join([symbol(digit, depth) for digit in word])
+        value, length, _ = join([symbol(digit, depth, symbol) for digit in word])
         return Summary(value, length)
 
     def packed_multiply(
