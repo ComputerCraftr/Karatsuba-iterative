@@ -11,20 +11,22 @@ namespace karatsuba_native {
 template <class L> struct MulCache {
     struct Entry {
         std::unique_ptr<L[]> data;
+        std::shared_ptr<L[]> shared;
+        L *ptr() const { return shared ? shared.get() : data.get(); }
         size_t a = 0, b = 0, p = 0;
         uint64_t hash = 0, epoch = 0;
         size_t link = 0; // One-based slot index; zero marks the end.
         size_t bytes() const { return (a + b + p) * sizeof(L); }
-        View<L> product() const { return {data.get() + a + b, p}; }
+        View<L> product() const { return {ptr() + a + b, p}; }
         bool matches(View<L> x, View<L> y, uint64_t h) const {
-            return data && hash == h && x.size() == a && y.size() == b &&
-                   std::equal(x.begin(), x.end(), data.get()) &&
-                   std::equal(y.begin(), y.end(), data.get() + a);
+            return ptr() && hash == h && x.size() == a && y.size() == b &&
+                   std::equal(x.begin(), x.end(), ptr()) &&
+                   std::equal(y.begin(), y.end(), ptr() + a);
         }
     };
     std::vector<Entry> slots;
     std::vector<size_t> heads;
-    size_t next = 0, count = 0, bytes = 0;
+    size_t next = 0, count = 0, bytes = 0, shared_resident = 0;
     explicit MulCache(size_t n) : slots(n), heads(n) {}
     const Entry *find(View<L> a, View<L> b, uint64_t h) const {
         for (size_t pos = heads[h % heads.size()]; pos;
@@ -41,8 +43,11 @@ template <class L> struct MulContext {
     using Cache = MulCache<L>;
     using V = View<L>;
     std::shared_ptr<Cache> table;
+    std::shared_ptr<size_t> shared_live;
     size_t max_bytes = std::numeric_limits<size_t>::max();
     unsigned min_admit_limbs = 0, max_depth = 1;
+    uint64_t min_work = 0;
+    bool gate_root_limbs = false, direct_limb = false;
     std::string admission = "Always", split_mode = "AdaptiveMask";
     unsigned floor, cutoff, hash_bits;
     uint64_t calls = 0, probes = 0, hits = 0, prior_hits = 0, root_hits = 0,
@@ -69,8 +74,12 @@ template <class L> struct MulContext {
     void clear() {
         auto cap = table ? table->slots.size() : 0;
         MulContext fresh(cap, floor, cutoff, hash_bits);
+        fresh.shared_live = shared_live;
         fresh.max_bytes = max_bytes;
         fresh.min_admit_limbs = min_admit_limbs;
+        fresh.min_work = min_work;
+        fresh.gate_root_limbs = gate_root_limbs;
+        fresh.direct_limb = direct_limb;
         fresh.max_depth = max_depth;
         fresh.admission = admission;
         fresh.split_mode = split_mode;
@@ -92,9 +101,15 @@ template <class L> struct MulContext {
         return hash_bits == 64 ? h : h & ((uint64_t(1) << hash_bits) - 1);
     }
     bool eligible(V a, V b, unsigned depth) const {
-        return table && !a.empty() && !b.empty() &&
-               (!depth || (std::min(a.size(), b.size()) >= min_admit_limbs &&
-                           std::min(width(a), width(b)) >= floor));
+        if (!table || a.empty() || b.empty())
+            return false;
+        if (min_work &&
+            a.size() < (min_work / b.size() + (min_work % b.size() != 0)))
+            return false;
+        if ((depth || gate_root_limbs) &&
+            std::min(a.size(), b.size()) < min_admit_limbs)
+            return false;
+        return !depth || std::min(width(a), width(b)) >= floor;
     }
     V lookup(V a, V b, unsigned depth) {
         if (!eligible(a, b, depth))
@@ -115,6 +130,49 @@ template <class L> struct MulContext {
             root_hits++;
         return e->product();
     }
+    struct Borrowed {
+        std::shared_ptr<L[]> owner;
+        V product;
+        size_t bytes = 0;
+    };
+    struct Lease {
+        std::unique_ptr<L[]> data;
+        std::shared_ptr<size_t> counter;
+        size_t bytes = 0;
+        ~Lease() {
+            if (counter)
+                *counter -= bytes;
+        }
+    };
+    Borrowed borrow(V a, V b) {
+        if (!table || !table.unique() || !eligible(a, b, 0))
+            return {};
+        canonical(a, b);
+        auto *entry =
+            const_cast<typename Cache::Entry *>(table->find(a, b, hash(a, b)));
+        if (!entry)
+            return {};
+        if (!entry->shared) {
+            if (!shared_live)
+                shared_live = std::make_shared<size_t>(0);
+            auto lease = std::make_shared<Lease>();
+            lease->data = std::move(entry->data);
+            lease->counter = shared_live;
+            lease->bytes = entry->bytes();
+            *shared_live += lease->bytes;
+            table->shared_resident += lease->bytes;
+            entry->shared = std::shared_ptr<L[]>(lease, lease->data.get());
+        }
+        ++calls;
+        ++probes;
+        ++hits;
+        ++root_hits;
+        if (entry->epoch < calls) {
+            ++prior_hits;
+            last_hit_bits = width(b);
+        }
+        return {entry->shared, entry->product(), entry->bytes()};
+    }
     void store(V a, V b, V p, unsigned depth) {
         if (!eligible(a, b, depth) || admission == "ReadOnly" ||
             (admission == "DepthCapped" && depth > max_depth))
@@ -133,13 +191,11 @@ template <class L> struct MulContext {
         size_t n = a.size() + b.size() + p.size();
         if (n > max_bytes / sizeof(L))
             return;
-        auto data = std::make_unique_for_overwrite<L[]>(n);
-        auto dst = std::copy(a.begin(), a.end(), data.get());
-        dst = std::copy(b.begin(), b.end(), dst);
-        std::copy(p.begin(), p.end(), dst);
         auto &t = *table;
-        while (t.count && (t.count == t.slots.size() ||
-                           t.bytes > max_bytes - n * sizeof(L))) {
+        while (t.count &&
+               (t.count == t.slots.size() ||
+                t.bytes + (shared_live ? *shared_live - t.shared_resident : 0) >
+                    max_bytes - n * sizeof(L))) {
             const size_t victim =
                 (t.next + t.slots.size() - t.count) % t.slots.size();
             auto &old = t.slots[victim];
@@ -148,13 +204,22 @@ template <class L> struct MulContext {
                 link = &t.slots[*link - 1].link;
             *link = old.link;
             t.bytes -= old.bytes();
+            if (old.shared)
+                t.shared_resident -= old.bytes();
             old = {};
             t.count--;
             evictions++;
         }
+        if (t.bytes + (shared_live ? *shared_live - t.shared_resident : 0) >
+            max_bytes - n * sizeof(L))
+            return;
+        auto data = std::make_unique_for_overwrite<L[]>(n);
+        auto dst = std::copy(a.begin(), a.end(), data.get());
+        dst = std::copy(b.begin(), b.end(), dst);
+        std::copy(p.begin(), p.end(), dst);
         auto &head = t.heads[h % t.heads.size()];
-        t.slots[t.next] = {std::move(data), a.size(), b.size(), p.size(), h,
-                           calls,           head};
+        t.slots[t.next] = {std::move(data), {}, a.size(), b.size(),
+                           p.size(),        h,  calls,    head};
         head = t.next + 1;
         t.bytes += n * sizeof(L);
         t.next = (t.next + 1) % t.slots.size();
@@ -250,6 +315,24 @@ template <class L> struct MulContext {
             throw std::length_error("operand too large");
         calls++;
         mode = algorithm;
+        if (direct_limb && !a.empty() && !b.empty() &&
+            std::min(a.size(), b.size()) == 1) {
+            if (auto hit = lookup(a, b, 0); !hit.empty())
+                return Words<L>(hit.begin(), hit.end());
+            auto large = a.size() == 1 ? b : a;
+            L small = a.size() == 1 ? a.front() : b.front();
+            Words<L> result(large.size() + 1);
+            Wide<L> carry = 0;
+            for (size_t i = 0; i < large.size(); ++i) {
+                Wide<L> word = Wide<L>(large[i]) * small + carry;
+                result[i] = L(word);
+                carry = word >> W<L>;
+            }
+            result.back() = L(carry);
+            trim(result);
+            store(a, b, result, 0);
+            return result;
+        }
         hint_count = 0;
         if (algorithm == "schoolbook")
             return schoolbook<L>(a, b);
@@ -258,7 +341,7 @@ template <class L> struct MulContext {
             for (size_t i = 0; i < t.count && hint_count < hints.size(); i++) {
                 const auto &e =
                     t.slots[(t.next + t.slots.size() - 1 - i) % t.slots.size()];
-                unsigned w = width<L>({e.data.get() + e.a, e.b});
+                unsigned w = width<L>({e.ptr() + e.a, e.b});
                 if (std::find(hints.begin(), hints.begin() + hint_count, w) ==
                     hints.begin() + hint_count)
                     hints[hint_count++] = w;
@@ -279,6 +362,10 @@ template <class L> struct MulContext {
                 {"calls", calls},
                 {"entries", table ? table->count : 0},
                 {"retained_bytes", table ? table->bytes : 0},
+                {"pinned_bytes",
+                 shared_live
+                     ? *shared_live - (table ? table->shared_resident : 0)
+                     : 0},
                 {"max_bytes", max_bytes},
                 {"probes", probes},
                 {"hits", hits},

@@ -15,6 +15,10 @@ struct Base {
     virtual PyObject *pack(PyObject *) = 0;
     virtual PyObject *integer(PyObject *) = 0;
     virtual PyObject *product(PyObject *, PyObject *) = 0;
+    virtual PyObject *product_view(PyObject *, PyObject *) = 0;
+    virtual PyObject *limb_count(PyObject *) = 0;
+    virtual PyObject *storage_bytes(PyObject *) = 0;
+    virtual PyObject *from_limbs(PyObject *, unsigned long long, bool) = 0;
     virtual PyObject *stats() = 0;
     virtual void clear() = 0;
     virtual void freeze() = 0;
@@ -23,10 +27,14 @@ template <class L> struct Session final : Base {
     kn::Engine<L> engine;
     Session(size_t capacity, unsigned floor, unsigned cutoff, unsigned hash,
             size_t max_bytes, unsigned min_limbs, const char *admission,
-            const char *split, unsigned depth)
+            const char *split, unsigned depth, unsigned long long min_work = 0,
+            bool gate_root_limbs = false, bool direct_limb = false)
         : engine(capacity, floor, cutoff, hash) {
         engine.max_bytes = max_bytes;
         engine.min_admit_limbs = min_limbs;
+        engine.min_work = min_work;
+        engine.gate_root_limbs = gate_root_limbs;
+        engine.direct_limb = direct_limb;
         engine.admission = admission;
         engine.split_mode = split;
         engine.max_depth = depth;
@@ -66,12 +74,12 @@ template <class L> struct Session final : Base {
         kn::trim(words);
         return words;
     }
-    static PyObject *to_integer(const Words &words, bool negative) {
+    static PyObject *to_integer(kn::View<L> words, bool negative) {
         if (words.empty())
             return PyLong_FromLong(0);
         Words swapped;
         if constexpr (std::endian::native == std::endian::big) {
-            swapped = words;
+            swapped.assign(words.begin(), words.end());
             little_endian(swapped);
         }
         auto *ptr = swapped.empty() ? words.data() : swapped.data();
@@ -93,6 +101,12 @@ template <class L> struct Session final : Base {
     struct Packed {
         std::vector<L> words;
         bool negative;
+        std::shared_ptr<L[]> owner;
+        kn::View<L> borrowed;
+        size_t borrowed_bytes = 0;
+        kn::View<L> view() const {
+            return owner ? borrowed : kn::View<L>(words);
+        }
     };
     static constexpr const char *capsule_name =
         sizeof(L) == 4 ? "karatsuba.words32" : "karatsuba.words64";
@@ -112,15 +126,110 @@ template <class L> struct Session final : Base {
         auto *p = static_cast<Packed *>(PyCapsule_GetPointer(x, capsule_name));
         if (!p)
             return nullptr;
-        return to_integer(p->words, p->negative);
+        return to_integer(p->view(), p->negative);
     }
     PyObject *product(PyObject *x, PyObject *y) override {
         auto *a = static_cast<Packed *>(PyCapsule_GetPointer(x, capsule_name));
         auto *b = static_cast<Packed *>(PyCapsule_GetPointer(y, capsule_name));
         if (!a || !b)
             return nullptr;
-        auto *p = new Packed{engine.run(a->words, b->words, "adaptive"),
+        auto *p = new Packed{engine.run(a->view(), b->view(), "adaptive"),
                              a->negative != b->negative};
+        PyObject *cap = PyCapsule_New(p, capsule_name, destroy_packed);
+        if (!cap)
+            delete p;
+        return cap;
+    }
+    PyObject *product_view(PyObject *x, PyObject *y) override {
+        auto *a = static_cast<Packed *>(PyCapsule_GetPointer(x, capsule_name));
+        auto *b = static_cast<Packed *>(PyCapsule_GetPointer(y, capsule_name));
+        if (!a || !b)
+            return nullptr;
+        auto held = engine.borrow(a->view(), b->view());
+        auto *p = held.owner
+                      ? new Packed{{},
+                                   a->negative != b->negative,
+                                   std::move(held.owner),
+                                   held.product,
+                                   held.bytes}
+                      : new Packed{engine.run(a->view(), b->view(), "adaptive"),
+                                   a->negative != b->negative};
+        PyObject *cap = PyCapsule_New(p, capsule_name, destroy_packed);
+        if (!cap)
+            delete p;
+        return cap;
+    }
+    PyObject *limb_count(PyObject *x) override {
+        auto *p = static_cast<Packed *>(PyCapsule_GetPointer(x, capsule_name));
+        return p ? PyLong_FromSize_t(p->view().size()) : nullptr;
+    }
+    PyObject *storage_bytes(PyObject *x) override {
+        auto *p = static_cast<Packed *>(PyCapsule_GetPointer(x, capsule_name));
+        return p ? PyLong_FromSize_t(p->owner ? p->borrowed_bytes
+                                              : p->words.capacity() * sizeof(L))
+                 : nullptr;
+    }
+    PyObject *from_limbs(PyObject *values, unsigned long long base,
+                         bool negative) override {
+        if (base < 2 || base > UINT32_MAX) {
+            PyErr_SetString(PyExc_ValueError, "invalid packed base");
+            return nullptr;
+        }
+        PyObject *seq = PySequence_Fast(values, "limbs must be a sequence");
+        if (!seq)
+            return nullptr;
+        Words words;
+        try {
+            if (base == (1ULL << 31)) {
+                kn::Wide<L> buffer = 0;
+                unsigned used = 0;
+                for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq); ++i) {
+                    auto digit = PyLong_AsUnsignedLongLong(
+                        PySequence_Fast_GET_ITEM(seq, i));
+                    if (PyErr_Occurred() || digit >= base) {
+                        if (!PyErr_Occurred())
+                            PyErr_SetString(PyExc_ValueError,
+                                            "limb outside packed base");
+                        Py_DECREF(seq);
+                        return nullptr;
+                    }
+                    buffer |= kn::Wide<L>(digit) << used;
+                    used += 31;
+                    if (used >= kn::W<L>) {
+                        words.push_back(L(buffer));
+                        buffer >>= kn::W<L>;
+                        used -= kn::W<L>;
+                    }
+                }
+                if (used && buffer)
+                    words.push_back(L(buffer));
+            } else
+                for (Py_ssize_t i = PySequence_Fast_GET_SIZE(seq); i-- > 0;) {
+                    auto digit = PyLong_AsUnsignedLongLong(
+                        PySequence_Fast_GET_ITEM(seq, i));
+                    if (PyErr_Occurred() || digit >= base) {
+                        if (!PyErr_Occurred())
+                            PyErr_SetString(PyExc_ValueError,
+                                            "limb outside packed base");
+                        Py_DECREF(seq);
+                        return nullptr;
+                    }
+                    kn::Wide<L> carry = digit;
+                    for (auto &word : words) {
+                        kn::Wide<L> value = kn::Wide<L>(word) * base + carry;
+                        word = L(value);
+                        carry = value >> kn::W<L>;
+                    }
+                    if (carry)
+                        words.push_back(L(carry));
+                }
+        } catch (...) {
+            Py_DECREF(seq);
+            throw;
+        }
+        Py_DECREF(seq);
+        kn::trim(words);
+        auto *p = new Packed{std::move(words), negative};
         PyObject *cap = PyCapsule_New(p, capsule_name, destroy_packed);
         if (!cap)
             delete p;
@@ -155,26 +264,32 @@ static PyObject *create(PyObject *, PyObject *args) {
     unsigned bits, floor, cutoff, hash, min_limbs, depth;
     Py_ssize_t capacity, max_bytes;
     const char *admission, *split;
-    if (!PyArg_ParseTuple(args, "InIIInIssI", &bits, &capacity, &floor, &cutoff,
-                          &hash, &max_bytes, &min_limbs, &admission, &split,
-                          &depth))
+    unsigned long long min_work = 0;
+    int gate_root_limbs = 0, direct_limb = 0;
+    if (!PyArg_ParseTuple(args, "InIIInIssI|Kpp", &bits, &capacity, &floor,
+                          &cutoff, &hash, &max_bytes, &min_limbs, &admission,
+                          &split, &depth, &min_work, &gate_root_limbs,
+                          &direct_limb))
         return nullptr;
     try {
         Base *s = nullptr;
         switch (bits) {
         case 32:
-            s = new Session<uint32_t>(capacity, floor, cutoff, hash, max_bytes,
-                                      min_limbs, admission, split, depth);
+            s = new Session<uint32_t>(
+                capacity, floor, cutoff, hash, max_bytes, min_limbs, admission,
+                split, depth, min_work, gate_root_limbs != 0, direct_limb != 0);
             break;
 #if KARATSUBA_HAVE64
         case 64:
-            s = new Session<uint64_t>(capacity, floor, cutoff, hash, max_bytes,
-                                      min_limbs, admission, split, depth);
+            s = new Session<uint64_t>(
+                capacity, floor, cutoff, hash, max_bytes, min_limbs, admission,
+                split, depth, min_work, gate_root_limbs != 0, direct_limb != 0);
             break;
 #else
         case 64:
-            s = new Session<uint32_t>(capacity, floor, cutoff, hash, max_bytes,
-                                      min_limbs, admission, split, depth);
+            s = new Session<uint32_t>(
+                capacity, floor, cutoff, hash, max_bytes, min_limbs, admission,
+                split, depth, min_work, gate_root_limbs != 0, direct_limb != 0);
             break;
 #endif
         default:
@@ -248,6 +363,52 @@ static PyObject *product(PyObject *, PyObject *args) {
         return nullptr;
     }
 }
+static PyObject *product_view(PyObject *, PyObject *args) {
+    PyObject *cap, *x, *y;
+    if (!PyArg_ParseTuple(args, "OOO", &cap, &x, &y))
+        return nullptr;
+    auto *session = get(cap);
+    if (!session)
+        return nullptr;
+    try {
+        return session->product_view(x, y);
+    } catch (const std::exception &e) {
+        if (!PyErr_Occurred())
+            PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    }
+}
+static PyObject *limb_count(PyObject *, PyObject *args) {
+    PyObject *cap, *x;
+    if (!PyArg_ParseTuple(args, "OO", &cap, &x))
+        return nullptr;
+    auto *session = get(cap);
+    return session ? session->limb_count(x) : nullptr;
+}
+static PyObject *storage_bytes(PyObject *, PyObject *args) {
+    PyObject *cap, *x;
+    if (!PyArg_ParseTuple(args, "OO", &cap, &x))
+        return nullptr;
+    auto *session = get(cap);
+    return session ? session->storage_bytes(x) : nullptr;
+}
+static PyObject *from_limbs(PyObject *, PyObject *args) {
+    PyObject *cap, *values;
+    unsigned long long base;
+    int negative = 0;
+    if (!PyArg_ParseTuple(args, "OOK|p", &cap, &values, &base, &negative))
+        return nullptr;
+    auto *session = get(cap);
+    if (!session)
+        return nullptr;
+    try {
+        return session->from_limbs(values, base, negative != 0);
+    } catch (const std::exception &e) {
+        if (!PyErr_Occurred())
+            PyErr_SetString(PyExc_RuntimeError, e.what());
+        return nullptr;
+    }
+}
 static PyObject *clear(PyObject *, PyObject *cap) {
     auto *s = get(cap);
     if (!s)
@@ -303,16 +464,21 @@ static PyObject *direct(PyObject *, PyObject *args) {
         return nullptr;
     }
 }
-static PyMethodDef methods[] = {{"direct", direct, METH_VARARGS, nullptr},
-                                {"create", create, METH_VARARGS, nullptr},
-                                {"pack", pack, METH_VARARGS, nullptr},
-                                {"integer", integer, METH_VARARGS, nullptr},
-                                {"product", product, METH_VARARGS, nullptr},
-                                {"multiply", multiply, METH_VARARGS, nullptr},
-                                {"clear", clear, METH_O, nullptr},
-                                {"freeze", freeze, METH_O, nullptr},
-                                {"stats", stats, METH_O, nullptr},
-                                {nullptr, nullptr, 0, nullptr}};
+static PyMethodDef methods[] = {
+    {"direct", direct, METH_VARARGS, nullptr},
+    {"create", create, METH_VARARGS, nullptr},
+    {"pack", pack, METH_VARARGS, nullptr},
+    {"integer", integer, METH_VARARGS, nullptr},
+    {"product", product, METH_VARARGS, nullptr},
+    {"product_view", product_view, METH_VARARGS, nullptr},
+    {"limb_count", limb_count, METH_VARARGS, nullptr},
+    {"storage_bytes", storage_bytes, METH_VARARGS, nullptr},
+    {"from_limbs", from_limbs, METH_VARARGS, nullptr},
+    {"multiply", multiply, METH_VARARGS, nullptr},
+    {"clear", clear, METH_O, nullptr},
+    {"freeze", freeze, METH_O, nullptr},
+    {"stats", stats, METH_O, nullptr},
+    {nullptr, nullptr, 0, nullptr}};
 static PyModuleDef module = {PyModuleDef_HEAD_INIT, "_native", nullptr, -1,
                              methods};
 PyMODINIT_FUNC PyInit__native() { return PyModule_Create(&module); }

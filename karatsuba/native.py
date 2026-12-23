@@ -14,19 +14,49 @@ except ImportError:
 
 
 class BigInt:
-    """Hold a packed native value and its owning session."""
+    """Hold an immutable packed native value and its owning session."""
+
+    __slots__ = ("_owner", "_packed", "_value")
+
+    _owner: Session | None
+    _packed: object
+    _value: int
+
+    def __setattr__(self, name: str, value: object) -> None:
+        """Prevent changes to packed values."""
+        msg = "BigInt values are immutable"
+        raise AttributeError(msg)
+
+    def __delattr__(self, name: str) -> None:
+        """Prevent deletion of packed state."""
+        msg = "BigInt values are immutable"
+        raise AttributeError(msg)
 
     def __init__(self, value: int, owner: Session | None = None, packed: object = None) -> None:
         """Initialize a packed value."""
-        self._owner = owner
-        self._packed = packed
-        self._value = value
+        object.__setattr__(self, "_owner", owner)
+        object.__setattr__(self, "_packed", packed)
+        object.__setattr__(self, "_value", value)
 
     def __int__(self) -> int:
         """Return the signed integer value."""
         if self._owner is not None and _native is not None:
             return int(_native.integer(self._owner._session, self._packed))
         return self._value
+
+    def limb_count(self) -> int:
+        """Return the number of native binary limbs."""
+        if self._owner is not None and _native is not None:
+            return _native.limb_count(self._owner._session, self._packed)
+        bits = self._owner._bits if self._owner is not None else 64
+        return (abs(self._value).bit_length() + bits - 1) // bits
+
+    def storage_bytes(self) -> int:
+        """Return the bytes held by the packed allocation."""
+        if self._owner is not None and _native is not None:
+            return _native.storage_bytes(self._owner._session, self._packed)
+        bits = self._owner._bits if self._owner is not None else 64
+        return self.limb_count() * (bits // 8)
 
 
 class Session:
@@ -45,6 +75,9 @@ class Session:
         admission: str = "Always",
         split: str = "AdaptiveMask",
         max_depth: int = 0,
+        min_work: int = 0,
+        gate_root_limbs: bool = False,
+        direct_limb: bool = False,
     ) -> None:
         """Configure a bounded cache and limb width."""
         if bits not in (32, 64):
@@ -60,6 +93,7 @@ class Session:
         if (
             capacity < 0
             or max_bytes < 0
+            or not 0 <= min_work <= (1 << 64) - 1
             or any(not 0 <= n <= _MAX_UNSIGNED for n in (floor, cutoff, min_admit_limbs, max_depth))
             or not 0 <= hash_bits <= _MAX_HASH_BITS
         ):
@@ -77,6 +111,9 @@ class Session:
                 admission,
                 split,
                 max_depth,
+                min_work,
+                gate_root_limbs,
+                direct_limb,
             )
             if _native
             else None
@@ -97,6 +134,35 @@ class Session:
         if _native and x._owner is self and y._owner is self:
             return BigInt(0, self, _native.product(self._session, x._packed, y._packed))
         return self.pack(self.multiply(int(x), int(y)))
+
+    def from_limbs(
+        self,
+        limbs: tuple[int, ...],
+        packed_base: int,
+        negative: bool = False,  # noqa: FBT001, FBT002
+    ) -> BigInt:
+        """Import little-endian limbs in the given packed base."""
+        if not 2 <= packed_base <= _MAX_UNSIGNED:  # noqa: PLR2004
+            msg = "invalid packed base"
+            raise ValueError(msg)
+        if _native:
+            return BigInt(0, self, _native.from_limbs(self._session, limbs, packed_base, negative))
+        value = 0
+        for limb in reversed(limbs):
+            if not isinstance(limb, int) or not 0 <= limb < packed_base:
+                msg = "limb outside packed base"
+                raise ValueError(msg)
+            value = value * packed_base + limb
+        return BigInt(-value if negative else value, self)
+
+    def product_view(self, x: BigInt, y: BigInt) -> BigInt:
+        """Reuse an immutable cached product when available."""
+        if x._owner is not self or y._owner is not self:
+            msg = "operands must belong to this session"
+            raise ValueError(msg)
+        if _native:
+            return BigInt(0, self, _native.product_view(self._session, x._packed, y._packed))
+        return BigInt(int(x) * int(y), self)
 
     def stats(self) -> dict[str, int]:
         """Return cache counters."""
