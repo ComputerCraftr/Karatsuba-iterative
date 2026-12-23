@@ -169,7 +169,8 @@ template <class L> struct MulContext {
         }
     };
     Borrowed borrow(V local_a, V local_b) {
-        if (!table || !table.unique() || !eligible(local_a, local_b, 0)) {
+        if (!table || table.use_count() != 1 ||
+            !eligible(local_a, local_b, 0)) {
             return {};
         }
         canonical(local_a, local_b);
@@ -206,7 +207,7 @@ template <class L> struct MulContext {
             (admission == "DepthCapped" && depth > max_depth)) {
             return;
         }
-        if (!table.unique()) {
+        if (table.use_count() != 1) {
             throw std::logic_error("shared cache is frozen");
         }
         canonical(local_a, local_b);

@@ -17,7 +17,12 @@
 #include <new>
 #include <object.h>
 #include <pyerrors.h>
+// CPython defines Py_ssize_t in different public headers on Windows and Unix.
+#ifdef _WIN32
+#include <pyconfig.h>
+#else
 #include <pyport.h>
+#endif
 #include <pytypedefs.h>
 #include <queue>
 #include <refcount.h>

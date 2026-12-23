@@ -26,7 +26,12 @@
 #include <object.h>
 #include <pycapsule.h>
 #include <pyerrors.h>
+// CPython defines Py_ssize_t in different public headers on Windows and Unix.
+#ifdef _WIN32
+#include <pyconfig.h>
+#else
 #include <pyport.h>
+#endif
 #include <pytypedefs.h>
 #include <refcount.h>
 #include <stdexcept>
@@ -243,7 +248,7 @@ template <class L> struct Session final : Base {
                     auto digit = PyLong_AsUnsignedLongLong(
                         // NOLINTNEXTLINE(bugprone-signed-bitwise): CPython.
                         PySequence_Fast_GET_ITEM(seq, local_i));
-                    if (PyErr_Occurred() || digit >= base) {
+                    if (PyErr_Occurred() != nullptr || digit >= base) {
                         if (PyErr_Occurred() == nullptr) {
                             PyErr_SetString(PyExc_ValueError,
                                             "limb outside packed base");
@@ -270,7 +275,7 @@ template <class L> struct Session final : Base {
                         auto digit = PyLong_AsUnsignedLongLong(
                             // NOLINTNEXTLINE(bugprone-signed-bitwise): CPython.
                             PySequence_Fast_GET_ITEM(seq, local_i));
-                        if (PyErr_Occurred() || digit >= base) {
+                        if (PyErr_Occurred() != nullptr || digit >= base) {
                             if (PyErr_Occurred() == nullptr) {
                                 PyErr_SetString(PyExc_ValueError,
                                                 "limb outside packed base");
