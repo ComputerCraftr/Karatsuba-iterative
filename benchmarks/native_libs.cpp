@@ -12,6 +12,7 @@
 #include <iostream>
 #include <random>
 #include <string>
+#include <thread>
 #include <vector>
 
 using Limb = std::uint64_t;
@@ -75,6 +76,14 @@ int main(int argc, char** argv) {
         auto seed = warm.run(seed_x, item.y, "adaptive");
         (void)seed;
         warm.admission = "ReadOnly";
+        auto worker = warm.frozen_worker();
+        auto worker2 = warm.frozen_worker();
+        Words thread_result1, thread_result2;
+        std::thread thread1([&] { thread_result1 = worker.run(item.x, item.y, "adaptive"); });
+        std::thread thread2([&] { thread_result2 = worker2.run(item.x, item.y, "adaptive"); });
+        thread1.join(); thread2.join();
+        if (boost_integer(thread_result1) != bx * by || boost_integer(thread_result2) != bx * by) return 7;
+        worker = warm.frozen_worker();
 #ifdef KARATSUBA_BENCH_GMP
         mpz_t gx, gy, gz;
         mpz_inits(gx, gy, gz, nullptr);
@@ -88,7 +97,7 @@ int main(int argc, char** argv) {
             auto check = result.empty() ? 0 : result[0];
             if (boost_integer(result) != bx * by) return 3;
             std::cout << item.name << ",native-cold," << bits << ',' << round << ',' << ns << ',' << check << '\n';
-            ns = measure([&] { result = warm.run(item.x, item.y, "adaptive"); });
+            ns = measure([&] { result = worker.run(item.x, item.y, "adaptive"); });
             check = result.empty() ? 0 : result[0];
             if (boost_integer(result) != bx * by) return 4;
             std::cout << item.name << ",native-frozen," << bits << ',' << round << ',' << ns << ',' << check << '\n';
