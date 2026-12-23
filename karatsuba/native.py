@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 _MAX_HASH_BITS = 64
+_MAX_UNSIGNED = (1 << 32) - 1
 
 try:
     import karatsuba._native as _native  # noqa: PLR0402
@@ -49,7 +50,19 @@ class Session:
         if bits not in (32, 64):
             msg = "bits must be 32 or 64"
             raise ValueError(msg)
-        if capacity < 0 or floor < 0 or cutoff < 0 or not 0 <= hash_bits <= _MAX_HASH_BITS:
+        if admission not in {"Always", "DepthCapped", "SecondMiss", "ReadOnly"} or split not in {
+            "Fixed",
+            "ExactOnly",
+            "AdaptiveMask",
+        }:
+            msg = "unknown admission or split policy"
+            raise ValueError(msg)
+        if (
+            capacity < 0
+            or max_bytes < 0
+            or any(not 0 <= n <= _MAX_UNSIGNED for n in (floor, cutoff, min_admit_limbs, max_depth))
+            or not 0 <= hash_bits <= _MAX_HASH_BITS
+        ):
             msg = "invalid cache configuration"
             raise ValueError(msg)
         self._session = (
@@ -77,7 +90,7 @@ class Session:
 
     def pack(self, value: int) -> BigInt:
         """Prepare an integer for a product call."""
-        return BigInt(value, self, _native.pack(self._session, value)) if _native else BigInt(value)
+        return BigInt(0, self, _native.pack(self._session, value)) if _native else BigInt(value)
 
     def product(self, x: BigInt, y: BigInt) -> BigInt:
         """Multiply two prepared values."""
@@ -112,5 +125,7 @@ def multiply(
     if algorithm not in {"adaptive", "schoolbook", "karatsuba", "toom3", "toom4"}:
         msg = "unknown multiplication algorithm"
         raise ValueError(msg)
-    session = Session(bits=bits, capacity=0, cutoff=cutoff)
-    return _native.multiply(session._session, x, y, algorithm) if _native else x * y
+    if bits not in (32, 64) or not 0 <= cutoff <= _MAX_UNSIGNED:
+        msg = "invalid limb width or cutoff"
+        raise ValueError(msg)
+    return _native.direct(x, y, bits, cutoff, algorithm) if _native else x * y
