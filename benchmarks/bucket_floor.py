@@ -23,11 +23,12 @@ def run_case(  # noqa: PLR0913, PLR0917
     rounds: int,
 ) -> dict[str, Any]:
     """Record paired samples and counters with per-sample cache setup."""
-    expected = math.prod(values)
+    expected = math.prod(math.prod(values[i : i + 256]) for i in range(0, len(values), 256))
     bucket_times: list[int] = []
     baseline_times: list[int] = []
     counters = []
-    for _ in range(rounds):
+    initial = []
+    for trial in range(rounds):
         cache = FactorBuckets(capacity=capacity, max_bits=16, bucket_bits=8, min_work=floor)
         if scenario in {"warm", "permuted", "small_large", "unrelated", "saturated"}:
             preload = [v + 1 for v in values] if scenario == "unrelated" else preload_values
@@ -36,14 +37,20 @@ def run_case(  # noqa: PLR0913, PLR0917
             cache.product(preload)
             if scenario == "saturated":
                 for j in range(capacity + 1):
-                    cache.product([512 * (j + 1) + 3] * len(values))
+                    factor = 512 * (j + 1) + 3
+                    cache.product([factor] * max(len(values), -(-floor // factor.bit_length())))
+                assert cache.entries == capacity
+        initial.append(cache.entries)
         before = (cache.hits, cache.misses, cache.bypasses, cache.evictions)
-        start = time.perf_counter_ns()
-        observed = cache.product(values)
-        bucket_times.append(time.perf_counter_ns() - start)
-        start = time.perf_counter_ns()
-        baseline = product(values, strategy="balanced")
-        baseline_times.append(time.perf_counter_ns() - start)
+        observed = baseline = 0
+        for arm in (trial % 2, 1 - trial % 2):
+            start = time.perf_counter_ns()
+            if arm:
+                observed = cache.product(values)
+                bucket_times.append(time.perf_counter_ns() - start)
+            else:
+                baseline = product(values, strategy="balanced")
+                baseline_times.append(time.perf_counter_ns() - start)
         if observed != expected or baseline != expected:
             msg = "incorrect result"
             raise ArithmeticError(msg)
@@ -59,6 +66,7 @@ def run_case(  # noqa: PLR0913, PLR0917
         "scenario": scenario,
         "floor": floor,
         "capacity": capacity,
+        "initial": initial,
         "count": len(values),
         "work": sum(
             abs(v).bit_length() for v in values if abs(v) != 1 and abs(v).bit_length() <= 16
@@ -80,7 +88,7 @@ def main() -> None:
         parser.error("--runs must be positive")
     rng = random.Random(241)
     results: list[dict[str, Any]] = []
-    for count in (16, 128, 1024, 8192, 65536):
+    for count in (16, 128, 1024, 8192, 32768, 49152, 65536):
         original = [rng.randrange(2, 256) for _ in range(count)]
         for scenario in ("cold", "warm", "permuted", "small_large", "unrelated", "saturated"):
             values = list(original)
@@ -90,7 +98,7 @@ def main() -> None:
                 values.append((1 << 4096) + 1)
             results.extend(
                 run_case(values, original, scenario, floor, 2, args.runs)
-                for floor in (0, 1024, 8192)
+                for floor in ((0, 1024, 8192) if count < 32768 else (0, 400000))
             )
     args.output.write_text(
         json.dumps({"seed": 241, "rounds": args.runs, "results": results}, indent=2)

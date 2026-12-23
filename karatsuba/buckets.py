@@ -40,6 +40,11 @@ class FactorBuckets:
         self.bypasses = 0
         self.evictions = 0
 
+    @property
+    def entries(self) -> int:
+        """Return the number of resident factor products."""
+        return len(self._cache)
+
     def product(self, factors: Iterable[int]) -> int:  # noqa: C901
         """Multiply signed factors with exact multiplicity and permutation reuse."""
         groups: dict[int, Counter[int]] = {}
