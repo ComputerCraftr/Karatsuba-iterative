@@ -37,3 +37,20 @@ def test_verify_exact_and_rejections() -> None:
     assert not verify_factorization(1, [(2, 100000000)])
     with pytest.raises(ValueError, match="nonnegative"):
         verify_factorization(2, [(2, -1)])
+
+
+def test_verify_even_composites_and_extreme_exponents() -> None:
+    assert verify_factorization(-(2**12) * (3**4) * 5, [(-12, 4), (-2, 4), (-5, 1)])
+    assert not verify_factorization((2**12) * (3**4) * 5, [(-12, 4), (-2, 4), (-5, 1)])
+    assert verify_factorization(1, [(0, 0), (-1, 10**30)])
+    assert verify_factorization(0, [(2, 10**30), (0, 1)])
+    assert not verify_factorization(3, [(6, 10**30)])
+    assert verify_factorization(2**1000, [(2, 400), (4, 300)])
+
+
+def test_packing_boundaries() -> None:
+    values = [(1 << 32) - 1, 2, -1, (1 << 64) - 1, 3]
+    assert product(values, strategy="packed", pack_bits=32) == math.prod(values)
+    assert product(values, strategy="packed", pack_bits=64) == math.prod(values)
+    with pytest.raises(ValueError, match="pack_bits"):
+        product(values, strategy="packed", pack_bits=16)

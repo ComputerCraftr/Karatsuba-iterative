@@ -16,19 +16,24 @@ except ImportError:
     _native = None
 
 
-def product(factors: Iterable[int], *, strategy: str = "weighted") -> int:
-    """Return the exact product, multiplying smaller values first by default."""
+def product(  # noqa: C901
+    factors: Iterable[int], *, strategy: str = "balanced", pack_bits: int = 64
+) -> int:
+    """Return the exact product, using a balanced tree by default."""
     if strategy not in {"weighted", "balanced", "packed"}:
         msg = "strategy must be weighted, balanced or packed"
         raise ValueError(msg)
     if strategy == "packed":
+        if pack_bits not in (32, 64):
+            msg = "pack_bits must be 32 or 64"
+            raise ValueError(msg)
         packed: list[int] = []
         accumulator = 1
         for value in factors:
             if not isinstance(value, int):
                 msg = "factors must be integers"
                 raise TypeError(msg)
-            if abs(accumulator * value) >= 1 << 63:
+            if abs(accumulator * value) >= 1 << pack_bits:
                 packed.append(accumulator)
                 accumulator = value
             else:
@@ -55,7 +60,9 @@ def product(factors: Iterable[int], *, strategy: str = "weighted") -> int:
     return heap[0][2] if heap else 1
 
 
-def verify_factorization(n: int, factors: Iterable[tuple[int, int]]) -> bool:
+def verify_factorization(  # noqa: C901, PLR0911, PLR0912
+    n: int, factors: Iterable[tuple[int, int]]
+) -> bool:
     """Check exact equality with a product of nonnegative integer powers."""
     if not isinstance(n, int):
         msg = "n must be an integer"
@@ -72,8 +79,31 @@ def verify_factorization(n: int, factors: Iterable[tuple[int, int]]) -> bool:
         return n == 0
     if n == 0:
         return False
-    lower = sum((abs(base).bit_length() - 1) * exponent for base, exponent in terms if base)
-    if lower >= abs(n).bit_length():
+    odd: list[tuple[int, int]] = []
+    twos = 0
+    sign = 1
+    for base, exponent in terms:
+        if exponent == 0:
+            continue
+        if base < 0 and exponent & 1:
+            sign = -sign
+        magnitude = abs(base)
+        shift = (magnitude & -magnitude).bit_length() - 1
+        twos += shift * exponent
+        magnitude >>= shift
+        if magnitude > 1:
+            odd.append((magnitude, exponent))
+    if (n < 0) != (sign < 0):
+        return False
+    target = abs(n)
+    if (target & -target).bit_length() - 1 != twos:
+        return False
+    if not odd:
+        return target == 1 << twos
+    bit_count = target.bit_length()
+    lower = 1 + twos + sum((base.bit_length() - 1) * exponent for base, exponent in odd)
+    upper = twos + sum(base.bit_length() * exponent for base, exponent in odd)
+    if not lower <= bit_count <= upper:
         return False
     residue = 1
     for base, exponent in terms:

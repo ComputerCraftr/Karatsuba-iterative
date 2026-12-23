@@ -45,6 +45,57 @@ static PyObject* product(PyObject*, PyObject* args) {
     }
     return heap.top().value;
 }
-static PyMethodDef methods[] = {{"product", product, METH_VARARGS, nullptr}, {nullptr, nullptr, 0, nullptr}};
+static PyObject* verify(PyObject*, PyObject* args) {
+    PyObject *target, *pairs;
+    if (!PyArg_ParseTuple(args, "OO", &target, &pairs)) return nullptr;
+    if (!PyLong_Check(target)) { PyErr_SetString(PyExc_TypeError, "target must be integer"); return nullptr; }
+    PyObject* seq = PySequence_Fast(pairs, "factors must be iterable");
+    if (!seq) return nullptr;
+    bool zero_product = false;
+    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq); ++i) {
+        PyObject* item = PySequence_Fast(PySequence_Fast_GET_ITEM(seq, i), "factor must be a pair");
+        if (!item) { Py_DECREF(seq); return nullptr; }
+        if (PySequence_Fast_GET_SIZE(item) != 2) { Py_DECREF(item); Py_DECREF(seq); PyErr_SetString(PyExc_ValueError, "factor must be a pair"); return nullptr; }
+        PyObject* base = PySequence_Fast_GET_ITEM(item, 0);
+        PyObject* exponent = PySequence_Fast_GET_ITEM(item, 1);
+        if (!PyLong_Check(base) || !PyLong_Check(exponent)) { Py_DECREF(item); Py_DECREF(seq); PyErr_SetString(PyExc_TypeError, "bases and exponents must be integers"); return nullptr; }
+        PyObject* zero = PyLong_FromLong(0);
+        int is_zero = PyObject_RichCompareBool(base, zero, Py_EQ);
+        int negative = PyObject_RichCompareBool(exponent, zero, Py_LT);
+        int positive = PyObject_RichCompareBool(exponent, zero, Py_GT);
+        Py_DECREF(zero); Py_DECREF(item);
+        if (negative != 0 || is_zero < 0 || positive < 0) { Py_DECREF(seq); if (negative > 0) PyErr_SetString(PyExc_ValueError, "exponents must be nonnegative"); return nullptr; }
+        zero_product = zero_product || (is_zero && positive);
+    }
+    if (zero_product) { Py_DECREF(seq); PyObject* zero = PyLong_FromLong(0); int equal = PyObject_RichCompareBool(target, zero, Py_EQ); Py_DECREF(zero); return equal < 0 ? nullptr : PyBool_FromLong(equal); }
+    PyObject* total = PyLong_FromLong(1);
+    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq); ++i) {
+        PyObject* item = PySequence_Fast(PySequence_Fast_GET_ITEM(seq, i), "factor must be a pair");
+        if (!item) { Py_DECREF(seq); Py_DECREF(total); return nullptr; }
+        if (PySequence_Fast_GET_SIZE(item) != 2) { Py_DECREF(item); Py_DECREF(seq); Py_DECREF(total); PyErr_SetString(PyExc_ValueError, "factor must be a pair"); return nullptr; }
+        PyObject *base = PySequence_Fast_GET_ITEM(item, 0), *exponent = PySequence_Fast_GET_ITEM(item, 1);
+        if (!PyLong_Check(base) || !PyLong_Check(exponent)) { Py_DECREF(item); Py_DECREF(seq); Py_DECREF(total); PyErr_SetString(PyExc_TypeError, "bases and exponents must be integers"); return nullptr; }
+        PyObject* zero = PyLong_FromLong(0);
+        int negative = PyObject_RichCompareBool(exponent, zero, Py_LT);
+        Py_DECREF(zero);
+        if (negative != 0) { Py_DECREF(item); Py_DECREF(seq); Py_DECREF(total); if (negative > 0) PyErr_SetString(PyExc_ValueError, "exponents must be nonnegative"); return nullptr; }
+        size_t width = bits(base), target_width = bits(target);
+        unsigned long long exp = PyLong_AsUnsignedLongLong(exponent);
+        if (PyErr_Occurred()) { PyErr_Clear(); exp = ~0ULL; }
+        // A positive remaining factor cannot shrink a nonzero integer magnitude.
+        // Delay rejection until after checking all zero factors in Python wrapper.
+        if (width > 1 && exp > target_width / (width - 1)) { Py_DECREF(item); Py_DECREF(seq); Py_DECREF(total); Py_RETURN_FALSE; }
+        PyObject* power = PyNumber_Power(base, exponent, Py_None);
+        Py_DECREF(item);
+        if (!power) { Py_DECREF(seq); Py_DECREF(total); return nullptr; }
+        PyObject* next = PyNumber_Multiply(total, power); Py_DECREF(power); Py_DECREF(total); total = next;
+        if (!total) { Py_DECREF(seq); return nullptr; }
+    }
+    Py_DECREF(seq);
+    int equal = PyObject_RichCompareBool(target, total, Py_EQ); Py_DECREF(total);
+    if (equal < 0) return nullptr;
+    return PyBool_FromLong(equal);
+}
+static PyMethodDef methods[] = {{"product", product, METH_VARARGS, nullptr}, {"verify_factorization", verify, METH_VARARGS, nullptr}, {nullptr, nullptr, 0, nullptr}};
 static PyModuleDef module = {PyModuleDef_HEAD_INIT, "_factors", nullptr, -1, methods};
 PyMODINIT_FUNC PyInit__factors() { return PyModule_Create(&module); }
