@@ -1,0 +1,39 @@
+import math
+import random
+
+import pytest
+
+from karatsuba.factors import product, verify_factorization
+
+
+@pytest.mark.parametrize("strategy", ["weighted", "balanced", "packed"])
+def test_products(strategy: str) -> None:
+    rng = random.Random(199)
+    cases = [[], [0], [-1], [2, -3, 0, 5], [7] * 17]
+    cases.extend(
+        [
+            [rng.getrandbits(bits) * (-1 if i % 2 else 1) for i in range(19)]
+            for bits in (1, 31, 127, 513)
+        ]
+    )
+    for factors in cases:
+        assert product(iter(factors), strategy=strategy) == math.prod(factors)
+
+
+def test_invalid_inputs() -> None:
+    with pytest.raises(ValueError, match="strategy"):
+        product([1], strategy="bad")
+    with pytest.raises(TypeError):
+        product([1, "2"])  # type: ignore[list-item]
+
+
+def test_verify_exact_and_rejections() -> None:
+    assert verify_factorization(-108, [(2, 2), (-3, 3)])
+    assert verify_factorization(1, [])
+    assert verify_factorization(0, [(0, 1)])
+    assert verify_factorization(1, [(0, 0)])
+    assert not verify_factorization(9, [(3, 3)])
+    assert not verify_factorization(0, [])
+    assert not verify_factorization(1, [(2, 100000000)])
+    with pytest.raises(ValueError, match="nonnegative"):
+        verify_factorization(2, [(2, -1)])
