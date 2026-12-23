@@ -1,6 +1,7 @@
 # Copyright (c) 2021-2026 John "ComputerCraftr" Studnicka
 """Build the optional native extension."""
 
+import os
 import sys
 
 from setuptools import Extension, setup
@@ -10,13 +11,18 @@ setup(
     name="karatsuba-iterative",
     version="0.1.0",
     packages=["karatsuba"],
-    ext_modules=[
+    python_requires=">=3.14",
+    package_data={"karatsuba": ["*.pyi"]},
+    ext_modules=[]
+    if os.environ.get("KARATSUBA_PURE") == "1"
+    else [
         Extension(
             "karatsuba._native",
             ["native/module.cpp"],
             language="c++",
             extra_compile_args=compile_args,
-            optional=True,
+            define_macros=[("NOMINMAX", "1")],
+            optional=os.environ.get("KARATSUBA_REQUIRE_NATIVE") != "1",
         ),
     ],
 )

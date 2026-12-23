@@ -62,3 +62,70 @@ def test_disabled_and_independent_sessions() -> None:
     first.clear()
     assert second.multiply(left, right) == left * right
     assert first.multiply(left, right) == left * right
+
+
+def test_exact_budget_and_full_key_collisions() -> None:
+    cache = native.Session(bits=32, capacity=5, max_bytes=24, hash_bits=0)
+    for value in (7, 11, 13):
+        assert cache.multiply(value, 3) == value * 3
+    stats = cache.stats()
+    assert stats["entries"] == 2
+    assert stats["retained_bytes"] == 24
+    assert stats["evictions"] == 1
+    assert cache.multiply(-3, 11) == -33
+    assert cache.stats()["prior_hits"] == 1
+    cache.freeze()
+    assert cache.multiply(7, 3) == 21
+    assert cache.stats()["writes"] == 3
+    assert cache.multiply(1 << 4000, 5) == 5 << 4000
+
+
+@pytest.mark.parametrize("split", ["Fixed", "ExactOnly", "AdaptiveMask"])
+def test_policies_and_shallow_admission(split: str) -> None:
+    a, b = (1 << 4095) + 7, (1 << 4095) + 31
+    for policy, count in (("ReadOnly", 0), ("DepthCapped", 1)):
+        cache = native.Session(split=split, admission=policy, max_depth=0)
+        assert cache.multiply(-a, b) == -a * b
+        assert cache.stats()["entries"] == count
+    cache = native.Session(split=split, admission="SecondMiss")
+    for expected in (0, 1, 1):
+        assert cache.multiply(13, -19) == -247
+        assert cache.stats()["entries"] == expected
+    cache = native.Session(split=split, min_admit_limbs=4096)
+    assert cache.multiply(a, b) == a * b
+    assert cache.stats()["entries"] == 1
+    cache.clear()
+    assert cache.stats()["retained_bytes"] == 0
+
+
+@pytest.mark.parametrize("bits", [32, 64])
+def test_non_aligned_child_only_hit(bits: int) -> None:
+    # Root split 6144, upper child split 2048, actual retained width 2017.
+    rng = random.Random(17001)
+
+    def pair() -> tuple[int, int]:
+        first = rng.getrandbits(18401) | (1 << 18400)
+        top = rng.getrandbits(18401) | (1 << 18400)
+        low = ((rng.getrandbits(3683) | (1 << 3682)) << 2017) | (first >> 16384)
+        return first, ((top >> 6144) << 6144) | low
+
+    a, c = pair()
+    b, d = pair()
+    for split in ("AdaptiveMask", "ExactOnly"):
+        cache = native.Session(bits=bits, split=split, floor=1024)
+        assert cache.multiply(-a, b) == -a * b
+        assert cache.multiply(d, -c) == -c * d
+        stats = cache.stats()
+        assert stats["root_hits"] == 0
+        assert stats["descendant_hits"] == int(split == "AdaptiveMask")
+        if split == "AdaptiveMask":
+            assert stats["last_hit_bits"] == 2017
+            assert stats["shifted"] > 0
+
+
+@pytest.mark.parametrize("algorithm", ["schoolbook", "karatsuba", "toom3", "toom4", "adaptive"])
+def test_large_carry_chain(algorithm: str) -> None:
+    x = (1 << 131073) - 1
+    y = (1 << 131072) - 3
+    for width in (32, 64):
+        assert native.multiply(x, -y, bits=width, algorithm=algorithm) == -x * y
