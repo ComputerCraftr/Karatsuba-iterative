@@ -7,6 +7,7 @@ import weakref
 from collections import OrderedDict
 from dataclasses import dataclass
 from operator import index
+from sys import getsizeof
 from typing import TYPE_CHECKING
 
 from karatsuba.packed_dag import PackedResult, Prepared, prepare
@@ -18,7 +19,7 @@ if TYPE_CHECKING:
 
 
 def _integer_bytes(value: int) -> int:
-    return max(1, (abs(value).bit_length() + 7) // 8) + 1
+    return getsizeof(value)
 
 
 def _prepared_bytes(plan: Prepared, depth: int) -> int:
@@ -33,7 +34,9 @@ def _prepared_bytes(plan: Prepared, depth: int) -> int:
     ]
     for rule in plan.rules:
         numbers.extend(rule)
-    return sum(_integer_bytes(value) for value in numbers)
+    # Charge repeated references conservatively, even for interned small ints.
+    containers = (plan, plan.limbs, plan.seed, plan.coding, plan.rules, *plan.rules)
+    return sum(map(getsizeof, containers)) + sum(_integer_bytes(value) for value in numbers)
 
 
 @dataclass(slots=True)
@@ -45,7 +48,7 @@ class _State:
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, eq=False)
 class Handle:
-    """Immutable view whose packed result is evaluated on first integer conversion."""
+    """Immutable view whose packed result is evaluated on first resolution."""
 
     _plan: Prepared
     _depth: int
@@ -114,8 +117,13 @@ class DescriptorSession:
     def _result(self, plan: Prepared, depth: int, state: _State) -> PackedResult:
         if state.result is None:
             result = plan.run(depth)
-            size = sum(_integer_bytes(limb) for limb in result.limbs)
-            size += _integer_bytes(result.length) + _integer_bytes(result.packed_base) + 1
+            size = getsizeof(result) + getsizeof(result.limbs)
+            size += sum(_integer_bytes(limb) for limb in result.limbs)
+            size += (
+                _integer_bytes(result.length)
+                + _integer_bytes(result.packed_base)
+                + getsizeof(result.negative)
+            )
             self._reserve(size)
             self._used += size
             owner_ref = weakref.ref(self)

@@ -106,7 +106,7 @@ def test_session_and_handles_are_collectable() -> None:
 def test_materialization_rejects_over_budget_and_keys_remain_exact() -> None:
     """A lazy result cannot exceed the cap and full scalar differences matter."""
     morphism = Morphism(2, {0: (0, 1), 1: (1, 0)})
-    initial = DescriptorSession(max_bytes=10000, capacity=4)
+    initial = DescriptorSession(max_bytes=20000, capacity=4)
     token = initial.intern(morphism, [1], 12, 5)
     plan_size = initial.bytes_used
     constrained = DescriptorSession(max_bytes=plan_size, capacity=1)
