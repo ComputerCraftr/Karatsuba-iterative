@@ -117,3 +117,48 @@ def test_materialization_rejects_over_budget_and_keys_remain_exact() -> None:
     other = initial.intern(morphism, [1], 12, 5 + (1 << 64))
     assert int(initial.resolve(other)) != int(initial.resolve(token))
     assert initial.hits == 0
+
+
+def test_copied_tokens_cannot_forge_authentication() -> None:
+    """Copied fields cannot authenticate a different or fabricated handle."""
+    from dataclasses import replace  # noqa: PLC0415
+
+    morphism = Morphism(2, {0: (0, 1), 1: (1, 0)})
+    first = DescriptorSession(max_bytes=10000, capacity=2)
+    second = DescriptorSession(max_bytes=10000, capacity=2)
+    one = first.intern(morphism, [0], 4, 5)
+    two = second.intern(morphism, [1], 4, 7)
+    with pytest.raises(ValueError, match="another session"):
+        first.resolve(replace(one, _handle=two._handle))  # noqa: SLF001
+    with pytest.raises(ValueError, match="another session"):
+        first.resolve(replace(two, _owner=one._owner, _generation=one._generation))  # noqa: SLF001
+    with pytest.raises(ValueError, match="another session"):
+        first.resolve(replace(one))
+
+
+def test_view_does_not_pin_session_or_other_entries() -> None:
+    """A live result does not keep its owner and unrelated cached handles alive."""
+    import weakref  # noqa: PLC0415
+
+    morphism = Morphism(2, {0: (0, 1), 1: (1, 0)})
+    session = DescriptorSession(max_bytes=10000, capacity=2)
+    token = session.intern(morphism, [0], 5, 3)
+    view = session.resolve(token)
+    session.intern(morphism, [1], 5, 7)
+    owner = weakref.ref(session)
+    del session, token
+    gc.collect()
+    assert owner() is None
+    assert int(view) == morphism.multiply_scalar([0], 5, 3).value
+
+
+def test_registered_token_field_tampering_is_rejected() -> None:
+    """Identity registration also binds the actual originally minted handle."""
+    morphism = Morphism(2, {0: (0, 1), 1: (1, 0)})
+    first = DescriptorSession(max_bytes=10000, capacity=1)
+    second = DescriptorSession(max_bytes=10000, capacity=1)
+    one = first.intern(morphism, [0], 4, 5)
+    two = second.intern(morphism, [1], 4, 7)
+    object.__setattr__(one, "_handle", two._handle)  # noqa: SLF001
+    with pytest.raises(ValueError, match="another session"):
+        first.resolve(one)

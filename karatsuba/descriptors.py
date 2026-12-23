@@ -40,13 +40,13 @@ def _prepared_bytes(plan: Prepared, depth: int) -> int:
 class _State:
     size: int
     result: PackedResult | None = None
+    token: weakref.ReferenceType[Token] | None = None
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True, eq=False)
 class Handle:
     """Immutable view whose packed result is evaluated on first integer conversion."""
 
-    _owner: DescriptorSession
     _plan: Prepared
     _depth: int
     _state: _State
@@ -54,14 +54,18 @@ class Handle:
     @property
     def packed(self) -> PackedResult:
         """Return the immutable packed result owned by this view."""
-        return self._owner._result(self._plan, self._depth, self._state)  # noqa: SLF001
+        result = self._state.result
+        if result is None:
+            message = "handle has not been resolved"
+            raise RuntimeError(message)
+        return result
 
     def __int__(self) -> int:
         """Convert the already resolved packed result to a signed integer."""
         return int(self.packed)
 
 
-@dataclass(frozen=True, slots=True, eq=False)
+@dataclass(frozen=True, slots=True, weakref_slot=True, eq=False)
 class Token:
     """Pin one handle for constant-time owner-checked lookup."""
 
@@ -85,6 +89,9 @@ class DescriptorSession:
         self._cache: OrderedDict[tuple[Prepared, int], Handle] = OrderedDict()
         self._frozen = False
         self._generation = 0
+        self._tokens: dict[
+            int, tuple[weakref.ReferenceType[Token], weakref.ReferenceType[Handle]]
+        ] = {}
         self.hits = 0
 
     @property
@@ -122,6 +129,26 @@ class DescriptorSession:
             state.result = result
         return state.result
 
+    def _token(self, handle: Handle) -> Token:
+        reference = handle._state.token  # noqa: SLF001
+        token = reference() if reference is not None else None
+        if token is None:
+            token = Token(self._owner, self._generation, handle)
+            token_id = id(token)
+            owner_ref = weakref.ref(self)
+
+            def release_token(_reference: weakref.ReferenceType[Token]) -> None:
+                owner = owner_ref()
+                if owner is not None:
+                    existing = owner._tokens.get(token_id)  # noqa: SLF001
+                    if existing is not None and existing[0]() is None:
+                        owner._tokens.pop(token_id, None)  # noqa: SLF001
+
+            reference = weakref.ref(token, release_token)
+            handle._state.token = reference  # noqa: SLF001
+            self._tokens[token_id] = (reference, weakref.ref(handle))
+        return token
+
     def intern(self, morphism: Morphism, seed: Sequence[int], depth: int, scalar: int) -> Token:
         """Prepare and intern a descriptor, checking full equality on each lookup."""
         depth = index(depth)
@@ -133,7 +160,7 @@ class DescriptorSession:
         if handle is not None:
             self.hits += 1
             self._cache.move_to_end(key)
-            return Token(self._owner, self._generation, handle)
+            return self._token(handle)
         if self._frozen:
             message = "session is frozen"
             raise RuntimeError(message)
@@ -142,7 +169,7 @@ class DescriptorSession:
         while len(self._cache) >= self._capacity:
             self._cache.popitem(last=False)
         state = _State(size)
-        handle = Handle(self, plan, depth, state)
+        handle = Handle(plan, depth, state)
         self._used += size
         owner_ref = weakref.ref(self)
 
@@ -153,11 +180,18 @@ class DescriptorSession:
 
         weakref.finalize(handle, release)
         self._cache[key] = handle
-        return Token(self._owner, self._generation, handle)
+        return self._token(handle)
 
     def resolve(self, token: Token) -> Handle:
         """Resolve an owner-valid token without hashing the descriptor again."""
-        if token._owner is not self._owner or token._generation != self._generation:  # noqa: SLF001
+        reference = self._tokens.get(id(token))
+        if (
+            reference is None
+            or reference[0]() is not token
+            or reference[1]() is not token._handle  # noqa: SLF001
+            or token._owner is not self._owner  # noqa: SLF001
+            or token._generation != self._generation
+        ):  # noqa: SLF001
             message = "token belongs to another session"
             raise ValueError(message)
         handle = token._handle  # noqa: SLF001
@@ -167,6 +201,7 @@ class DescriptorSession:
     def clear(self) -> None:
         """Remove cached references while preserving externally pinned handles."""
         self._cache.clear()
+        self._tokens.clear()
         self._generation += 1
 
     def freeze(self) -> None:
