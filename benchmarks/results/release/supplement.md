@@ -88,13 +88,13 @@ The engine rejects Toom when the shorter operand cannot occupy three chunks. It 
 
 ## Archived warm and regression checks
 
-Recomputing the [original full matrix](../full.json.gz), [repeat](../repeat.json.gz) and [fresh validation](../validation.json.gz) after excluding exact-root repeats gives speedups of 2.19×, 2.28× and 2.42× over the prior adaptive engine. The 2.42× number applies to validation seeds only. Full-run speedups were 3.16× aligned low, 3.26× off-center low, 1.84× off-center high, 1.69× one repeated operand, 2.07× multiple interior blocks and 1.66× unrelated. Improvement on unrelated inputs shows why excluding exact hits alone cannot attribute the gain to descendant hits.
+Recomputing the [original full matrix](https://github.com/ComputerCraftr/Karatsuba-iterative/blob/6097f3cec78ca73008e73c5502d551eb4f4efb4c/benchmarks/results/full.json.gz), [repeat](https://github.com/ComputerCraftr/Karatsuba-iterative/blob/6097f3cec78ca73008e73c5502d551eb4f4efb4c/benchmarks/results/repeat.json.gz) and [fresh validation](https://github.com/ComputerCraftr/Karatsuba-iterative/blob/6097f3cec78ca73008e73c5502d551eb4f4efb4c/benchmarks/results/validation.json.gz) after excluding exact-root repeats gives speedups of 2.19×, 2.28× and 2.42× over the prior adaptive engine. The 2.42× number applies to validation seeds only. Full-run speedups were 3.16× aligned low, 3.26× off-center low, 1.84× off-center high, 1.69× one repeated operand, 2.07× multiple interior blocks and 1.66× unrelated. Improvement on unrelated inputs shows why excluding exact hits alone cannot attribute the gain to descendant hits.
 
 Seven original adaptive cells exceeded a 10% slowdown. These were cold 4:1 at 128, 1,536 and 2,048 bits on seed 84, exact repeats at 128/42, 256/123 and 1,024/123 bits/seed, and off-center high at 128 bits on seed 1001. None exceeded 10% in the repeat. The validation exception at 128 bits, cold 4:1 on seed 2002, also cleared on the 41-sample recheck.
 
 ## Reproduce
 
-The integration lead ran the supplemental fixtures serially with Python 3.14.10, CPU 4 and hash seed zero. Benchmark code through `a7f056c88c63f6ed389adea4fd0ceba56e3ef034` includes the [cache sweep](../../cache_pressure.py), [split controls](../../split_costs.py) and [live index](../../live_widths.py). The production package tree is unchanged from `6422690`. [Compressed JSON](supplement.json.gz) contains samples and counters under pressure, costs and live.
+The integration lead ran the supplemental fixtures serially with Python 3.14.10, CPU 4 and hash seed zero. Benchmark code through `a7f056c88c63f6ed389adea4fd0ceba56e3ef034` includes the [cache sweep](../../cache_pressure.py), [split controls](../../split_costs.py) and [live index](../../live_widths.py). The production package tree is unchanged from `6422690`. [Compressed JSON](https://github.com/ComputerCraftr/Karatsuba-iterative/blob/6097f3cec78ca73008e73c5502d551eb4f4efb4c/benchmarks/results/release/supplement.json.gz) contains samples and counters under pressure, costs and live.
 
 ```sh
 source .venv/bin/activate

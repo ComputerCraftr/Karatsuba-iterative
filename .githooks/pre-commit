@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+sh "$(git rev-parse --show-toplevel)/tools/check_receipts.sh"
 if git diff --cached --quiet -- native 'benchmarks/*.cpp' 'benchmarks/*.hpp' .clang-format .clang-tidy tools/check_native.py setup.py .githooks/pre-commit; then
     exit 0
 fi

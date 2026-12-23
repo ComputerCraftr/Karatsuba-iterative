@@ -31,7 +31,7 @@ On a cold 4096-bit product with seed 1101, execution probes and writes each fell
 
 ## Reproduction
 
-[Raw samples and counters](samples.json.gz) use the following prefixes. Paths have been normalized. The first pass measured the previous engine first with nine trials. The second pass reversed the order with 15 trials. Suffix 3 identifies the 101-trial recheck at cutoff 1024 on 128 and 512 bits only.
+[Raw samples and counters](https://github.com/ComputerCraftr/Karatsuba-iterative/blob/6097f3cec78ca73008e73c5502d551eb4f4efb4c/benchmarks/results/admission/samples.json.gz) use the following prefixes. Paths have been normalized. The first pass measured the previous engine first with nine trials. The second pass reversed the order with 15 trials. Suffix 3 identifies the 101-trial recheck at cutoff 1024 on 128 and 512 bits only.
 
 | Prefix | Revision |
 | --- | --- |

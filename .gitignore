@@ -129,3 +129,17 @@ dmypy.json
 
 # Pyre type checker
 .pyre/
+
+# Keep benchmark receipts, calibration profiles and compressed samples external.
+/benchmarks/results/**
+!/benchmarks/results/**/
+!/benchmarks/results/**/*.md
+/benchmarks/**/*.csv
+/benchmarks/**/*.json
+/benchmarks/**/*.jsonl
+/benchmarks/**/*.gz
+/runtime-cost-profile.json
+/iterative-*.json
+/recursive-*.json
+/native32-*.json
+/native64-*.json

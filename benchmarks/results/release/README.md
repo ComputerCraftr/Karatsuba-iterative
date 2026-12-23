@@ -29,15 +29,15 @@ The host used a Ryzen 9 5900XT, CPython 3.14.10, CPU 4, powersave governor and P
 
 ## Cold gap against fixed Karatsuba
 
-[Replay samples](replay.json.gz) use the earlier driver with a 128-bit cutoff, five runs, five seeds and eight sizes from 128 through 8,192 bits. The ratios below are geometric means of adaptive median time divided by fixed iterative Karatsuba median time across 40 paired cells per shape. The earlier driver includes an exact lookup and full synopsis preparation on misses, even on an empty cache.
+[Replay samples](https://github.com/ComputerCraftr/Karatsuba-iterative/blob/6097f3cec78ca73008e73c5502d551eb4f4efb4c/benchmarks/results/release/replay.json.gz) use the earlier driver with a 128-bit cutoff, five runs, five seeds and eight sizes from 128 through 8,192 bits. The ratios below are geometric means of adaptive median time divided by fixed iterative Karatsuba median time across 40 paired cells per shape. The earlier driver includes an exact lookup and full synopsis preparation on misses, even on an empty cache.
 
-| Operand length ratio | Recomputed from [earlier samples](../full.json.gz) | Pinned replay |
+| Operand length ratio | Recomputed from [earlier samples](https://github.com/ComputerCraftr/Karatsuba-iterative/blob/6097f3cec78ca73008e73c5502d551eb4f4efb4c/benchmarks/results/full.json.gz) | Pinned replay |
 | --- | ---: | ---: |
 | 1:1 | 3.210× | 3.213× |
 | 2:1 | 3.950× | 4.010× |
 | 4:1 | 4.317× | 4.165× |
 
-The [public API audit](audit.json.gz) uses the engine's default hint policy. It times nine samples per case, resets the cache between calls and excludes preload and output checks. It uses 42, 84, 123, 1001 and 1002 as seeds. The table shows median time across seed medians in microseconds. The cutoff is identical across custom engines within a row. Native Python has no configurable cutoff.
+The [public API audit](https://github.com/ComputerCraftr/Karatsuba-iterative/blob/6097f3cec78ca73008e73c5502d551eb4f4efb4c/benchmarks/results/release/audit.json.gz) uses the engine's default hint policy. It times nine samples per case, resets the cache between calls and excludes preload and output checks. It uses 42, 84, 123, 1001 and 1002 as seeds. The table shows median time across seed medians in microseconds. The cutoff is identical across custom engines within a row. Native Python has no configurable cutoff.
 
 | Cutoff | Equal bits | Previous adaptive | Current adaptive | Fixed Karatsuba | Toom-3 | Native |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -71,7 +71,7 @@ Median counters for one 8,192-bit call follow. Widths count distinct operand bit
 
 ## Which costs matter
 
-[Isolated measurements](ablations.json.gz) use sizes 2,048 through 16,384 bits, seeds 71, 83 and 101, one warm-up and nine rotated trials. Entries are geometric mean time ratios relative to the named control. Lower is faster.
+[Isolated measurements](https://github.com/ComputerCraftr/Karatsuba-iterative/blob/6097f3cec78ca73008e73c5502d551eb4f4efb4c/benchmarks/results/release/ablations.json.gz) use sizes 2,048 through 16,384 bits, seeds 71, 83 and 101, one warm-up and nine rotated trials. Entries are geometric mean time ratios relative to the named control. Lower is faster.
 
 | Experiment | Control | Cutoff 128 | Cutoff 1,024 |
 | --- | --- | ---: | ---: |
@@ -93,7 +93,7 @@ Filtering rebuilt the live set inside the timed operation. With three expired hi
 
 ## Toom-4 scaling
 
-[Raw Toom measurements](toom4.json.gz) cover three seeds, nine rotated repetitions per seed and two common cutoffs. The prototype evaluates at 0, ±1, ±2, 3 and infinity. It precomputes integer interpolation rows and checks every division for zero remainder. Signed, zero, uneven, tiny-cutoff and invalid interpolation cases have dedicated tests. No higher-Toom dispatch was added to the package.
+[Raw Toom measurements](https://github.com/ComputerCraftr/Karatsuba-iterative/blob/6097f3cec78ca73008e73c5502d551eb4f4efb4c/benchmarks/results/release/toom4.json.gz) cover three seeds, nine rotated repetitions per seed and two common cutoffs. The prototype evaluates at 0, ±1, ±2, 3 and infinity. It precomputes integer interpolation rows and checks every division for zero remainder. Signed, zero, uneven, tiny-cutoff and invalid interpolation cases have dedicated tests. No higher-Toom dispatch was added to the package.
 
 Median microseconds at cutoff 1,024 follow. Fixed Toom-4 has no cache. Cold and warm use a fresh dictionary, with only the low quarter product preloaded for warm calls. Fixed Karatsuba and Toom-3 have no memo API. The last two timing columns are separate instrumented cold passes summed over the tree. Child sizes are operand bit lengths across the seven root evaluations and three seeds.
 

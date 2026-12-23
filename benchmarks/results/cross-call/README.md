@@ -63,7 +63,7 @@ The receipt field `target_state` describes the production adaptive tree. An unre
 
 ## Receipts and reproduction
 
-[Pass 1](pass1.json.gz) and [pass 2](pass2.json.gz) contain 600 rows each. Only output paths were normalized. Each trial used a fresh cache shared by the two calls. Timings exclude cache construction, checks and instrumentation. Policies ran in a seeded shuffle, reversed in the second pass. Each combination of input size, cutoff, block and seed used 15 trials per policy.
+[Pass 1](https://github.com/ComputerCraftr/Karatsuba-iterative/blob/6097f3cec78ca73008e73c5502d551eb4f4efb4c/benchmarks/results/cross-call/pass1.json.gz) and [pass 2](https://github.com/ComputerCraftr/Karatsuba-iterative/blob/6097f3cec78ca73008e73c5502d551eb4f4efb4c/benchmarks/results/cross-call/pass2.json.gz) contain 600 rows each. Only output paths were normalized. Each trial used a fresh cache shared by the two calls. Timings exclude cache construction, checks and instrumentation. Policies ran in a seeded shuffle, reversed in the second pass. Each combination of input size, cutoff, block and seed used 15 trials per policy.
 
 The research agent measured `de46d0221bfbf7f8e3ecdbdb40f5b9ee5109b021` using the original dependencies at `89d04f5`. The tooling agent validated new pins separately at `3a10dc0`. The integration lead checked every recorded hit against first-call keys and verified each trial total. The measured environment used CPython 3.14.10, AMD Ryzen 9 5900XT, powersave governor, affinity 4 and hash seed zero.
 
