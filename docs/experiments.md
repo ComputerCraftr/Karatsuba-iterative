@@ -18,8 +18,10 @@ from karatsuba.runtime_cost_model import RuntimeCostProfile
 
 profile = RuntimeCostProfile.load(Path("../iterative-128.json"))
 cache = BoundedMemoCache(
-    max_bytes=65536, estimator=profile.price_bits,
-    cutoff_bits=profile.cutoff, min_cache_bits=profile.floor,
+    max_bytes=65536,
+    estimator=profile.price_bits,
+    cutoff_bits=profile.cutoff,
+    min_cache_bits=profile.floor,
 )
 planner = Phase4Circuit(profile)
 x, y = (1 << 2048) - 1, (1 << 2047) + 3
