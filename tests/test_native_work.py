@@ -77,3 +77,14 @@ def test_pinned_pressure_and_root_policy(bits: int) -> None:
     assert ordinary.multiply(3, 7) == 21
     assert ordinary.multiply(3, 7) == 21
     assert ordinary.stats()["root_hits"] == 1
+
+
+def test_prepared_owner_and_single_probe() -> None:
+    session = Session()
+    left, right = session.pack(-17), session.pack(31)
+    assert int(session.product_view(left, right)) == -527
+    assert session.stats()["probes"] == 1
+    assert int(session.product(right, left)) == -527
+    assert session.stats()["root_hits"] == 1
+    with pytest.raises(ValueError, match="belong"):
+        session.product(left, Session().pack(31))

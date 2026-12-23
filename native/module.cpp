@@ -200,7 +200,7 @@ template <class L> struct Session final : Base {
                                    std::move(held.owner),
                                    held.product,
                                    held.bytes,}
-                      : new Packed{engine.run(local_a->view(), local_b->view(), "adaptive"),
+                      : new Packed{engine.run(local_a->view(), local_b->view(), "adaptive", held.missed),
                                    local_a->negative != local_b->negative,};
         PyObject *cap = PyCapsule_New(local_p, capsule_name, destroy_packed);
         if (cap == nullptr) {

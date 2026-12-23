@@ -237,9 +237,11 @@ Words<L> walk(View<L> local_a, View<L> local_b, unsigned cutoff, Policy &policy,
     if (local_a.empty() || local_b.empty()) {
         return {};
     }
-    auto hit = policy.lookup(local_a, local_b, depth);
-    if (!hit.empty()) {
-        return {hit.begin(), hit.end()};
+    if (depth != 0U) {
+        auto hit = policy.lookup(local_a, local_b, depth);
+        if (!hit.empty()) {
+            return {hit.begin(), hit.end()};
+        }
     }
     Words<L> result;
     if (std::min(width(local_a), width(local_b)) <= cutoff) {

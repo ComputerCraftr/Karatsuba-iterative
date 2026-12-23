@@ -156,6 +156,7 @@ template <class L> struct MulContext {
         std::shared_ptr<L[]> owner;
         V product;
         size_t bytes = 0;
+        bool missed = false;
     };
     struct Lease {
         std::unique_ptr<L[]> data;
@@ -175,7 +176,8 @@ template <class L> struct MulContext {
         auto *entry = const_cast<Cache::Entry *>(
             table->find(local_a, local_b, hash(local_a, local_b)));
         if (entry == nullptr) {
-            return {};
+            ++probes;
+            return {{}, {}, 0, true};
         }
         if (!entry->shared) {
             if (!shared_live) {
@@ -365,7 +367,8 @@ template <class L> struct MulContext {
         return {split_arity, split_width};
     }
     Arena<L> scratch{0};
-    Words<L> run(V local_a, V local_b, std::string_view algorithm) {
+    Words<L> run(V local_a, V local_b, std::string_view algorithm,
+                 bool missed = false) {
         local_a = normalized(local_a);
         local_b = normalized(local_b);
         if (algorithm != "adaptive" && algorithm != "karatsuba" &&
@@ -379,11 +382,15 @@ template <class L> struct MulContext {
         }
         calls++;
         mode = algorithm;
-        if (direct_limb && !local_a.empty() && !local_b.empty() &&
-            std::min(local_a.size(), local_b.size()) == 1) {
+        // A borrowed miss already compared the full key. Resolve all other
+        // exact roots before inspecting candidate widths or growing scratch.
+        if (algorithm != "schoolbook" && !missed) {
             if (auto hit = lookup(local_a, local_b, 0); !hit.empty()) {
                 return Words<L>(hit.begin(), hit.end());
             }
+        }
+        if (direct_limb && !local_a.empty() && !local_b.empty() &&
+            std::min(local_a.size(), local_b.size()) == 1) {
             auto large = local_a.size() == 1 ? local_b : local_a;
             L small = local_a.size() == 1 ? local_a.front() : local_b.front();
             Words<L> result(large.size() + 1);
@@ -402,7 +409,9 @@ template <class L> struct MulContext {
         if (algorithm == "schoolbook") {
             return schoolbook<L>(local_a, local_b);
         }
-        if (table && mode == "adaptive" && split_mode == "AdaptiveMask") {
+        const bool splits = std::min(width(local_a), width(local_b)) > cutoff;
+        if (splits && table && mode == "adaptive" &&
+            split_mode == "AdaptiveMask") {
             auto &local_t = *table;
             for (size_t local_i = 0;
                  local_i < local_t.count && hint_count < hints.size();
@@ -423,7 +432,7 @@ template <class L> struct MulContext {
             mode = "karatsuba";
         }
         scratch.top = 0;
-        if (std::min(width(local_a), width(local_b)) > cutoff) {
+        if (splits) {
             size_t need = 12 * (local_a.size() + local_b.size() + 32);
             if (scratch.data.size() < need) {
                 scratch.data.resize(need);

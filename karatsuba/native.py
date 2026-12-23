@@ -16,46 +16,50 @@ except ImportError:
 class BigInt:
     """Hold an immutable packed native value and its owning session."""
 
-    __slots__ = ("_owner", "_packed", "_value")
-
-    _owner: Session | None
-    _packed: object
-    _value: int
-
-    def __setattr__(self, name: str, value: object) -> None:
-        """Prevent changes to packed values."""
-        msg = "BigInt values are immutable"
-        raise AttributeError(msg)
-
-    def __delattr__(self, name: str) -> None:
-        """Prevent deletion of packed state."""
-        msg = "BigInt values are immutable"
-        raise AttributeError(msg)
+    __slots__ = ("__owner", "__packed", "__value")
 
     def __init__(self, value: int, owner: Session | None = None, packed: object = None) -> None:
-        """Initialize a packed value."""
-        object.__setattr__(self, "_owner", owner)
-        object.__setattr__(self, "_packed", packed)
-        object.__setattr__(self, "_value", value)
+        """Initialize read-only fields without public attribute storage."""
+        self.__owner = owner
+        self.__packed = packed
+        self.__value = value
+
+    def _multiply(self, other: BigInt, owner: Session, *, view: bool = False) -> BigInt:
+        if self.__owner is not owner or other.__owner is not owner:
+            msg = "operands must belong to this session"
+            raise ValueError(msg)
+        if _native:
+            fn = _native.product_view if view else _native.product
+            return BigInt(0, owner, fn(owner._session, self.__packed, other.__packed))
+        return BigInt(self.__value * other.__value, owner)
+
+    @property
+    def _value(self) -> int:
+        return self.__value
+
+    @_value.setter
+    def _value(self, _: int) -> None:
+        msg = "BigInt values are immutable"
+        raise AttributeError(msg)
 
     def __int__(self) -> int:
         """Return the signed integer value."""
-        if self._owner is not None and _native is not None:
-            return int(_native.integer(self._owner._session, self._packed))
-        return self._value
+        if self.__owner is not None and _native is not None:
+            return int(_native.integer(self.__owner._session, self.__packed))
+        return self.__value
 
     def limb_count(self) -> int:
         """Return the number of native binary limbs."""
-        if self._owner is not None and _native is not None:
-            return _native.limb_count(self._owner._session, self._packed)
-        bits = self._owner._bits if self._owner is not None else 64
-        return (abs(self._value).bit_length() + bits - 1) // bits
+        if self.__owner is not None and _native is not None:
+            return _native.limb_count(self.__owner._session, self.__packed)
+        bits = self.__owner._bits if self.__owner is not None else 64
+        return (abs(self.__value).bit_length() + bits - 1) // bits
 
     def storage_bytes(self) -> int:
         """Return the bytes held by the packed allocation."""
-        if self._owner is not None and _native is not None:
-            return _native.storage_bytes(self._owner._session, self._packed)
-        bits = self._owner._bits if self._owner is not None else 64
+        if self.__owner is not None and _native is not None:
+            return _native.storage_bytes(self.__owner._session, self.__packed)
+        bits = self.__owner._bits if self.__owner is not None else 64
         return self.limb_count() * (bits // 8)
 
 
@@ -127,13 +131,13 @@ class Session:
 
     def pack(self, value: int) -> BigInt:
         """Prepare an integer for a product call."""
-        return BigInt(0, self, _native.pack(self._session, value)) if _native else BigInt(value)
+        return (
+            BigInt(0, self, _native.pack(self._session, value)) if _native else BigInt(value, self)
+        )
 
     def product(self, x: BigInt, y: BigInt) -> BigInt:
         """Multiply two prepared values."""
-        if _native and x._owner is self and y._owner is self:
-            return BigInt(0, self, _native.product(self._session, x._packed, y._packed))
-        return self.pack(self.multiply(int(x), int(y)))
+        return x._multiply(y, self)
 
     def from_limbs(
         self,
@@ -157,12 +161,7 @@ class Session:
 
     def product_view(self, x: BigInt, y: BigInt) -> BigInt:
         """Reuse an immutable cached product when available."""
-        if x._owner is not self or y._owner is not self:
-            msg = "operands must belong to this session"
-            raise ValueError(msg)
-        if _native:
-            return BigInt(0, self, _native.product_view(self._session, x._packed, y._packed))
-        return BigInt(int(x) * int(y), self)
+        return x._multiply(y, self, view=True)
 
     def stats(self) -> dict[str, int]:
         """Return cache counters."""
