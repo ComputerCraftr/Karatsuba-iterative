@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+if git diff --cached --quiet -- native 'benchmarks/*.cpp' 'benchmarks/*.hpp' .clang-format .clang-tidy tools/check_native.py setup.py .githooks/pre-commit; then
+    exit 0
+fi
+cd "$(git rev-parse --show-toplevel)"
+if [ "${OS:-}" = Windows_NT ]; then
+    exec "${PYTHON:-python}" tools/check_native.py --compiler cl
+fi
+if [ -n "${CXX:-}" ]; then
+    exec "${PYTHON:-python3.14}" tools/check_native.py --compiler "$CXX"
+fi
+"${PYTHON:-python3.14}" tools/check_native.py --compiler g++
+"${PYTHON:-python3.14}" tools/check_native.py --compiler clang++

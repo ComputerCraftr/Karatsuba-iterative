@@ -126,7 +126,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915
         sysconfig.get_path("platinclude"),
         *os.environ.get("CPLUS_INCLUDE_PATH", "").split(os.pathsep),
     ]
-    flags = ["-std=c++20", "-fPIC", "-DPY_SSIZE_T_CLEAN", f"-I{root}"]
+    flags = ["-std=c++20", "-O2", "-fPIC", "-DPY_SSIZE_T_CLEAN", f"-I{root}"]
     for include in dict.fromkeys(path for path in includes if path):
         flags.extend(["-isystem", include])
     if sys.platform == "darwin":
@@ -157,10 +157,21 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915
                 if pkg_config is None:
                     msg = "pkg-config is required for GMP and FLINT benchmark checks"
                     raise SystemExit(msg)
-                output = subprocess.check_output(  # noqa: S603
-                    [pkg_config, "--cflags", "gmp", "flint"], text=True
-                )
-                unit_flags.extend(shlex.split(output))
+                for library in ("gmp", "flint"):
+                    metadata = subprocess.run(  # noqa: S603
+                        [pkg_config, "--cflags", library],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    if metadata.returncode:
+                        # Some distributions ship headers without .pc files.
+                        print(f"{library}: using system header search", file=sys.stderr)  # noqa: T201
+                    for flag in shlex.split(metadata.stdout):
+                        if flag.startswith("-I"):
+                            unit_flags.extend(["-isystem", flag[2:]])
+                        else:
+                            unit_flags.append(flag)
                 if path.name == "native_libs.cpp":
                     unit_flags.extend(
                         ["-DKARATSUBA_BENCH_GMP", "-DKARATSUBA_BENCH_FLINT", "-pthread"]
@@ -170,7 +181,11 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915
                     [tidy, str(path), "--", "-x", "c++", *unit_flags, *define], check=True
                 )
                 if is_msvc:
-                    include_flags = [f"/I{root}"] + [f"/I{inc}" for inc in includes if inc]
+                    include_flags = [
+                        f"/I{root}",
+                        "/external:W0",
+                        *(f"/external:I{inc}" for inc in includes if inc),
+                    ]
                     msvc_defines = [flag.replace("-D", "/D", 1) for flag in define]
                     subprocess.run(  # noqa: S603
                         [
@@ -195,7 +210,6 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915
                     [
                         compiler,
                         "-Werror",
-                        "-O2",
                         "-x",
                         "c++",
                         *warnings,
