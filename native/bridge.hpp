@@ -1,4 +1,5 @@
-#pragma once
+#ifndef KARATSUBA_NATIVE_BRIDGE_HPP
+#define KARATSUBA_NATIVE_BRIDGE_HPP
 #include "kernel.hpp"
 #include <map>
 #include <memory>
@@ -13,27 +14,31 @@ template <class L> struct MulCache {
         std::unique_ptr<L[]> data;
         std::shared_ptr<L[]> shared;
         L *ptr() const { return shared ? shared.get() : data.get(); }
-        size_t a = 0, b = 0, p = 0;
+        size_t local_a = 0, local_b = 0, local_p = 0;
         uint64_t hash = 0, epoch = 0;
         size_t link = 0; // One-based slot index; zero marks the end.
-        size_t bytes() const { return (a + b + p) * sizeof(L); }
-        View<L> product() const { return {ptr() + a + b, p}; }
-        bool matches(View<L> x, View<L> y, uint64_t h) const {
-            return ptr() && hash == h && x.size() == a && y.size() == b &&
-                   std::equal(x.begin(), x.end(), ptr()) &&
-                   std::equal(y.begin(), y.end(), ptr() + a);
+        size_t bytes() const {
+            return (local_a + local_b + local_p) * sizeof(L);
+        }
+        View<L> product() const { return {ptr() + local_a + local_b, local_p}; }
+        bool matches(View<L> local_x, View<L> local_y, uint64_t local_h) const {
+            return ptr() && hash == local_h && local_x.size() == local_a &&
+                   local_y.size() == local_b &&
+                   std::equal(local_x.begin(), local_x.end(), ptr()) &&
+                   std::equal(local_y.begin(), local_y.end(), ptr() + local_a);
         }
     };
     std::vector<Entry> slots;
     std::vector<size_t> heads;
     size_t next = 0, count = 0, bytes = 0, shared_resident = 0;
-    explicit MulCache(size_t n) : slots(n), heads(n) {}
-    const Entry *find(View<L> a, View<L> b, uint64_t h) const {
-        for (size_t pos = heads[h % heads.size()]; pos != 0u;
+    explicit MulCache(size_t local_n) : slots(local_n), heads(local_n) {}
+    const Entry *find(View<L> local_a, View<L> local_b,
+                      uint64_t local_h) const {
+        for (size_t pos = heads[local_h % heads.size()]; pos != 0U;
              pos = slots[pos - 1].link) {
-            const auto &e = slots[pos - 1];
-            if (e.matches(a, b, h)) {
-                return &e;
+            const auto &local_e = slots[pos - 1];
+            if (local_e.matches(local_a, local_b, local_h)) {
+                return &local_e;
             }
         }
         return nullptr;
@@ -59,10 +64,12 @@ template <class L> struct MulContext {
     std::array<uint64_t, 256> seen{};
     unsigned hint_count = 0;
     std::string_view mode;
-    MulContext(size_t capacity, unsigned f, unsigned c, unsigned h)
-        : table((capacity != 0u) ? std::make_shared<Cache>(capacity) : nullptr),
-          floor(f), cutoff(std::max(c, W<L>)), hash_bits(h) {
-        if (h > 64) {
+    MulContext(size_t capacity, unsigned local_f, unsigned local_c,
+               unsigned local_h)
+        : table((capacity != 0U) ? std::make_shared<Cache>(capacity) : nullptr),
+          floor(local_f), cutoff(std::max(local_c, limb_width<L>)),
+          hash_bits(local_h) {
+        if (local_h > 64) {
             throw std::invalid_argument("hash_bits exceeds 64");
         }
     }
@@ -88,58 +95,62 @@ template <class L> struct MulContext {
         fresh.split_mode = split_mode;
         *this = std::move(fresh);
     }
-    static void canonical(V &a, V &b) {
-        if (a.size() > b.size() ||
-            (a.size() == b.size() &&
-             std::lexicographical_compare(b.rbegin(), b.rend(), a.rbegin(),
-                                          a.rend()))) {
-            std::swap(a, b);
+    static void canonical(V &local_a, V &local_b) {
+        if (local_a.size() > local_b.size() ||
+            (local_a.size() == local_b.size() &&
+             std::lexicographical_compare(local_b.rbegin(), local_b.rend(),
+                                          local_a.rbegin(), local_a.rend()))) {
+            std::swap(local_a, local_b);
         }
     }
-    uint64_t hash(V a, V b) const {
+    uint64_t hash(V local_a, V local_b) const {
         // Sample endpoints for quick rejection. Full equality is always
         // required.
-        uint64_t h = (uint64_t(a.front()) * 0x9e3779b97f4a7c15ULL) ^ b.front();
-        h ^= std::rotl(uint64_t(a.back()), 17) ^
-             std::rotl(uint64_t(b.back()), 33) ^ a.size() ^ (b.size() << 16);
-        return hash_bits == 64 ? h : h & ((uint64_t(1) << hash_bits) - 1);
+        uint64_t local_h = (uint64_t(local_a.front()) * 0x9e3779b97f4a7c15ULL) ^
+                           local_b.front();
+        local_h ^= std::rotl(uint64_t(local_a.back()), 17) ^
+                   std::rotl(uint64_t(local_b.back()), 33) ^ local_a.size() ^
+                   (local_b.size() << 16U);
+        return hash_bits == 64 ? local_h
+                               : local_h & ((uint64_t(1) << hash_bits) - 1);
     }
-    bool eligible(V a, V b, unsigned depth) const {
-        if (!table || a.empty() || b.empty()) {
+    bool eligible(V local_a, V local_b, unsigned depth) const {
+        if (!table || local_a.empty() || local_b.empty()) {
             return false;
         }
-        if (min_work &&
-            a.size() < ((min_work / b.size()) + (min_work % b.size() != 0))) {
+        if (min_work && local_a.size() < ((min_work / local_b.size()) +
+                                          (min_work % local_b.size() != 0))) {
             return false;
         }
-        if (((depth != 0u) || gate_root_limbs) &&
-            std::min(a.size(), b.size()) < min_admit_limbs) {
+        if (((depth != 0U) || gate_root_limbs) &&
+            std::min(local_a.size(), local_b.size()) < min_admit_limbs) {
             return false;
         }
-        return (depth == 0u) || std::min(width(a), width(b)) >= floor;
+        return (depth == 0U) ||
+               std::min(width(local_a), width(local_b)) >= floor;
     }
-    V lookup(V a, V b, unsigned depth) {
-        if (!eligible(a, b, depth)) {
+    V lookup(V local_a, V local_b, unsigned depth) {
+        if (!eligible(local_a, local_b, depth)) {
             return {};
         }
         probes++;
-        canonical(a, b);
-        auto *e = table->find(a, b, hash(a, b));
-        if (e == nullptr) {
+        canonical(local_a, local_b);
+        auto *local_e = table->find(local_a, local_b, hash(local_a, local_b));
+        if (local_e == nullptr) {
             return {};
         }
         hits++;
-        if (e->epoch < calls) {
+        if (local_e->epoch < calls) {
             prior_hits++;
-            last_hit_bits = width(b);
+            last_hit_bits = width(local_b);
             if (depth >= 2) {
                 descendant_hits++;
             }
         }
-        if (depth == 0u) {
+        if (depth == 0U) {
             root_hits++;
         }
-        return e->product();
+        return local_e->product();
     }
     struct Borrowed {
         std::shared_ptr<L[]> owner;
@@ -156,12 +167,13 @@ template <class L> struct MulContext {
             }
         }
     };
-    Borrowed borrow(V a, V b) {
-        if (!table || !table.unique() || !eligible(a, b, 0)) {
+    Borrowed borrow(V local_a, V local_b) {
+        if (!table || !table.unique() || !eligible(local_a, local_b, 0)) {
             return {};
         }
-        canonical(a, b);
-        auto *entry = const_cast<Cache::Entry *>(table->find(a, b, hash(a, b)));
+        canonical(local_a, local_b);
+        auto *entry = const_cast<Cache::Entry *>(
+            table->find(local_a, local_b, hash(local_a, local_b)));
         if (entry == nullptr) {
             return {};
         }
@@ -183,204 +195,227 @@ template <class L> struct MulContext {
         ++root_hits;
         if (entry->epoch < calls) {
             ++prior_hits;
-            last_hit_bits = width(b);
+            last_hit_bits = width(local_b);
         }
         return {entry->shared, entry->product(), entry->bytes()};
     }
-    void store(V a, V b, V p, unsigned depth) {
-        if (!eligible(a, b, depth) || admission == "ReadOnly" ||
+    void store(V local_a, V local_b, V local_p, unsigned depth) {
+        if (!eligible(local_a, local_b, depth) || admission == "ReadOnly" ||
             (admission == "DepthCapped" && depth > max_depth)) {
             return;
         }
         if (!table.unique()) {
             throw std::logic_error("shared cache is frozen");
         }
-        canonical(a, b);
-        auto h = hash(a, b);
+        canonical(local_a, local_b);
+        auto local_h = hash(local_a, local_b);
         if (admission == "SecondMiss") {
-            auto &stamp = seen[h % seen.size()];
-            if (stamp != (h | 1)) {
-                stamp = h | 1;
+            auto &stamp = seen[local_h % seen.size()];
+            if (stamp != (local_h | 1ULL)) {
+                stamp = local_h | 1ULL;
                 return;
             }
         }
-        size_t n = a.size() + b.size() + p.size();
-        if (n > max_bytes / sizeof(L)) {
+        size_t local_n = local_a.size() + local_b.size() + local_p.size();
+        if (local_n > max_bytes / sizeof(L)) {
             return;
         }
-        auto &t = *table;
-        while (t.count &&
-               (t.count == t.slots.size() ||
-                t.bytes + (shared_live ? *shared_live - t.shared_resident : 0) >
-                    max_bytes - (n * sizeof(L)))) {
+        auto &local_t = *table;
+        while (local_t.count &&
+               (local_t.count == local_t.slots.size() ||
+                local_t.bytes + (shared_live
+                                     ? *shared_live - local_t.shared_resident
+                                     : 0) >
+                    max_bytes - (local_n * sizeof(L)))) {
             const size_t victim =
-                (t.next + t.slots.size() - t.count) % t.slots.size();
-            auto &old = t.slots[victim];
-            auto *link = &t.heads[old.hash % t.heads.size()];
+                (local_t.next + local_t.slots.size() - local_t.count) %
+                local_t.slots.size();
+            auto &old = local_t.slots[victim];
+            auto *link = &local_t.heads[old.hash % local_t.heads.size()];
             while (*link != victim + 1) {
-                link = &t.slots[*link - 1].link;
+                link = &local_t.slots[*link - 1].link;
             }
             *link = old.link;
-            t.bytes -= old.bytes();
+            local_t.bytes -= old.bytes();
             if (old.shared) {
-                t.shared_resident -= old.bytes();
+                local_t.shared_resident -= old.bytes();
             }
             old = {};
-            t.count--;
+            local_t.count--;
             evictions++;
         }
-        if (t.bytes + (shared_live ? *shared_live - t.shared_resident : 0) >
-            max_bytes - (n * sizeof(L))) {
+        if (local_t.bytes +
+                (shared_live ? *shared_live - local_t.shared_resident : 0) >
+            max_bytes - (local_n * sizeof(L))) {
             return;
         }
-        auto data = std::make_unique_for_overwrite<L[]>(n);
-        auto dst = std::copy(a.begin(), a.end(), data.get());
-        dst = std::copy(b.begin(), b.end(), dst);
-        std::copy(p.begin(), p.end(), dst);
-        auto &head = t.heads[h % t.heads.size()];
-        t.slots[t.next] = {
-            std::move(data), {}, a.size(), b.size(), p.size(), h, calls, head,
+        auto data = std::make_unique_for_overwrite<L[]>(local_n);
+        auto *dst = std::copy(local_a.begin(), local_a.end(), data.get());
+        dst = std::copy(local_b.begin(), local_b.end(), dst);
+        std::copy(local_p.begin(), local_p.end(), dst);
+        auto &head = local_t.heads[local_h % local_t.heads.size()];
+        local_t.slots[local_t.next] = {
+            std::move(data), {},      local_a.size(), local_b.size(),
+            local_p.size(),  local_h, calls,          head,
         };
-        head = t.next + 1;
-        t.bytes += n * sizeof(L);
-        t.next = (t.next + 1) % t.slots.size();
-        t.count++;
+        head = local_t.next + 1;
+        local_t.bytes += local_n * sizeof(L);
+        local_t.next = (local_t.next + 1) % local_t.slots.size();
+        local_t.count++;
         writes++;
     }
-    bool probe(V a, V b) {
-        if (!eligible(a, b, 1)) {
+    bool probe(V local_a, V local_b) {
+        if (!eligible(local_a, local_b, 1)) {
             return false;
         }
         plan_probes++;
-        canonical(a, b);
-        if (!table->find(a, b, hash(a, b))) {
+        canonical(local_a, local_b);
+        if (!table->find(local_a, local_b, hash(local_a, local_b))) {
             return false;
         }
         plan_hits++;
         return true;
     }
-    std::pair<unsigned, unsigned> split(V a, V b, unsigned /*depth*/) {
-        unsigned small = std::min(width(a), width(b)),
-                 large = std::max(width(a), width(b));
-        auto rounded = [](unsigned n) { return (n + W<L> - 1) / W<L>; };
-        unsigned k = 2, shift = (rounded(small) / 2) * W<L>;
-        if (mode == "toom4" && 3 * ((rounded(large) + 3) / 4) * W<L> < small) {
-            k = 4;
+    std::pair<unsigned, unsigned> split(V local_a, V local_b,
+                                        unsigned /*depth*/) {
+        unsigned small = std::min(width(local_a), width(local_b)),
+                 large = std::max(width(local_a), width(local_b));
+        auto rounded = [](unsigned local_n) {
+            return (local_n + limb_width<L> - 1) / limb_width<L>;
+        };
+        unsigned split_arity = 2,
+                 split_width = (rounded(small) / 2) * limb_width<L>;
+        if (mode == "toom4" &&
+            3 * ((rounded(large) + 3) / 4) * limb_width<L> < small) {
+            split_arity = 4;
         } else if ((mode == "toom3" || mode == "toom4" ||
                     (mode == "adaptive" && small >= 512)) &&
-                   2 * ((rounded(large) + 2) / 3) * W<L> < small) {
-            k = 3;
+                   2 * ((rounded(large) + 2) / 3) * limb_width<L> < small) {
+            split_arity = 3;
         }
-        if (k > 2) {
-            shift = ((rounded(large) + k - 1) / k) * W<L>;
+        if (split_arity > 2) {
+            split_width = ((rounded(large) + split_arity - 1) / split_arity) *
+                          limb_width<L>;
         }
-        if ((hint_count != 0u) && small >= 768) {
-            auto score = [&](unsigned arity, unsigned s) {
+        if ((hint_count != 0U) && small >= 768) {
+            auto score = [&](unsigned arity, unsigned candidate_width) {
                 // Compare actual endpoint hits; changing a split costs
                 // interpolation work.
                 auto mark = scratch.top;
-                auto lo = probe(scratch.slice(a, 0, s), scratch.slice(b, 0, s));
-                auto off = (arity - 1) * s;
-                auto hi = probe(scratch.slice(a, off, large),
-                                scratch.slice(b, off, large));
+                auto lo = probe(scratch.slice(local_a, 0, candidate_width),
+                                scratch.slice(local_b, 0, candidate_width));
+                auto off = (arity - 1) * candidate_width;
+                auto hi = probe(scratch.slice(local_a, off, large),
+                                scratch.slice(local_b, off, large));
                 scratch.top = mark;
-                double u = s, v = large - off, m = std::max(u, v);
-                return (lo ? 0 : u * u) + (hi ? 0 : v * v) +
-                       ((arity == 2 ? 1. : 3.2) * m * m);
+                double local_u = candidate_width, local_v = large - off,
+                       local_m = std::max(local_u, local_v);
+                return (lo ? 0 : local_u * local_u) +
+                       (hi ? 0 : local_v * local_v) +
+                       ((arity == 2 ? 1. : 3.2) * local_m * local_m);
             };
-            auto best = score(k, shift);
-            const unsigned base = shift, base_k = k;
-            for (unsigned i = 0; i < hint_count; i++) {
-                auto w = hints[i];
-                if (w >= small) {
+            auto best = score(split_arity, split_width);
+            const unsigned base = split_width, base_k = split_arity;
+            for (unsigned local_i = 0; local_i < hint_count; local_i++) {
+                auto local_w = hints[local_i];
+                if (local_w >= small) {
                     continue;
                 }
                 for (unsigned arity : {2U, 3U}) {
                     if (arity == 3 && (small < 512 || large >= 2 * small)) {
                         continue;
                     }
-                    for (unsigned s : {w, (small - w) / (arity - 1)}) {
-                        if ((s == 0u) || s >= small ||
-                            (s == base && arity == base_k)) {
+                    for (unsigned candidate_width :
+                         {local_w, (small - local_w) / (arity - 1)}) {
+                        if ((candidate_width == 0U) ||
+                            candidate_width >= small ||
+                            (candidate_width == base && arity == base_k)) {
                             continue;
                         }
-                        if (arity == 3 && (2 * s >= small || 3 * s < large)) {
+                        if (arity == 3 && (2 * candidate_width >= small ||
+                                           3 * candidate_width < large)) {
                             continue;
                         }
                         if (arity == 2 &&
-                            (s < small / 3 || s > small - (small / 3))) {
+                            (candidate_width < small / 3 ||
+                             candidate_width > small - (small / 3))) {
                             continue;
                         }
-                        auto cost = score(arity, s);
+                        auto cost = score(arity, candidate_width);
                         if (cost < best) {
                             best = cost;
-                            k = arity;
-                            shift = s;
+                            split_arity = arity;
+                            split_width = candidate_width;
                         }
                     }
                 }
             }
-            if (k != base_k || shift != base) {
+            if (split_arity != base_k || split_width != base) {
                 shifted++;
-                last_shift = shift;
+                last_shift = split_width;
             }
         }
-        if (k == 2) {
+        if (split_arity == 2) {
             k2++;
-        } else if (k == 3) {
+        } else if (split_arity == 3) {
             toom3++;
         } else {
             toom4++;
         }
-        return {k, shift};
+        return {split_arity, split_width};
     }
     Arena<L> scratch{0};
-    Words<L> run(V a, V b, std::string_view algorithm) {
-        a = normalized(a);
-        b = normalized(b);
+    Words<L> run(V local_a, V local_b, std::string_view algorithm) {
+        local_a = normalized(local_a);
+        local_b = normalized(local_b);
         if (algorithm != "adaptive" && algorithm != "karatsuba" &&
             algorithm != "schoolbook" && algorithm != "toom3" &&
             algorithm != "toom4") {
             throw std::invalid_argument("unknown algorithm");
         }
-        if (a.size() > UINT32_MAX / (4 * W<L>) ||
-            b.size() > UINT32_MAX / (4 * W<L>)) {
+        if (local_a.size() > UINT32_MAX / (4 * limb_width<L>) ||
+            local_b.size() > UINT32_MAX / (4 * limb_width<L>)) {
             throw std::length_error("operand too large");
         }
         calls++;
         mode = algorithm;
-        if (direct_limb && !a.empty() && !b.empty() &&
-            std::min(a.size(), b.size()) == 1) {
-            if (auto hit = lookup(a, b, 0); !hit.empty()) {
+        if (direct_limb && !local_a.empty() && !local_b.empty() &&
+            std::min(local_a.size(), local_b.size()) == 1) {
+            if (auto hit = lookup(local_a, local_b, 0); !hit.empty()) {
                 return Words<L>(hit.begin(), hit.end());
             }
-            auto large = a.size() == 1 ? b : a;
-            L small = a.size() == 1 ? a.front() : b.front();
+            auto large = local_a.size() == 1 ? local_b : local_a;
+            L small = local_a.size() == 1 ? local_a.front() : local_b.front();
             Words<L> result(large.size() + 1);
             Wide<L> carry = 0;
-            for (size_t i = 0; i < large.size(); ++i) {
-                Wide<L> word = (Wide<L>(large[i]) * small) + carry;
-                result[i] = L(word);
-                carry = word >> W<L>;
+            for (size_t local_i = 0; local_i < large.size(); ++local_i) {
+                Wide<L> word = (Wide<L>(large[local_i]) * small) + carry;
+                result[local_i] = L(word);
+                carry = word >> limb_width<L>;
             }
             result.back() = L(carry);
             trim(result);
-            store(a, b, result, 0);
+            store(local_a, local_b, result, 0);
             return result;
         }
         hint_count = 0;
         if (algorithm == "schoolbook") {
-            return schoolbook<L>(a, b);
+            return schoolbook<L>(local_a, local_b);
         }
         if (table && mode == "adaptive" && split_mode == "AdaptiveMask") {
-            auto &t = *table;
-            for (size_t i = 0; i < t.count && hint_count < hints.size(); i++) {
-                const auto &e =
-                    t.slots[(t.next + t.slots.size() - 1 - i) % t.slots.size()];
-                unsigned w = width<L>({e.ptr() + e.a, e.b});
-                if (std::find(hints.begin(), hints.begin() + hint_count, w) ==
-                    hints.begin() + hint_count) {
-                    hints[hint_count++] = w;
+            auto &local_t = *table;
+            for (size_t local_i = 0;
+                 local_i < local_t.count && hint_count < hints.size();
+                 local_i++) {
+                const auto &local_e =
+                    local_t.slots[(local_t.next + local_t.slots.size() - 1 -
+                                   local_i) %
+                                  local_t.slots.size()];
+                unsigned local_w = width<L>(
+                    {local_e.ptr() + local_e.local_a, local_e.local_b});
+                if (std::find(hints.begin(), hints.begin() + hint_count,
+                              local_w) == hints.begin() + hint_count) {
+                    hints[hint_count++] = local_w;
                 }
             }
         }
@@ -388,17 +423,17 @@ template <class L> struct MulContext {
             mode = "karatsuba";
         }
         scratch.top = 0;
-        if (std::min(width(a), width(b)) > cutoff) {
-            size_t need = 12 * (a.size() + b.size() + 32);
+        if (std::min(width(local_a), width(local_b)) > cutoff) {
+            size_t need = 12 * (local_a.size() + local_b.size() + 32);
             if (scratch.data.size() < need) {
                 scratch.data.resize(need);
             }
         }
-        return walk<L>(a, b, cutoff, *this, scratch, 0);
+        return walk<L>(local_a, local_b, cutoff, *this, scratch, 0);
     }
     std::map<std::string, uint64_t> stats() const {
         return {
-            {"limb_bits", W<L>},
+            {"limb_bits", limb_width<L>},
             {"calls", calls},
             {"entries", table ? table->count : 0},
             {"retained_bytes", table ? table->bytes : 0},
@@ -429,3 +464,5 @@ template <class L> struct MulContext {
 };
 template <class L> using Engine = MulContext<L>;
 } // namespace karatsuba_native
+
+#endif // KARATSUBA_NATIVE_BRIDGE_HPP

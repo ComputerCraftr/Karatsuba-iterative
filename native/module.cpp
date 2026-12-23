@@ -1,11 +1,36 @@
+#ifndef PY_SSIZE_T_CLEAN
 #define PY_SSIZE_T_CLEAN
+#endif
+#ifndef PY_SSIZE_T_CLEAN
+#error "PY_SSIZE_T_CLEAN required"
+#endif
+// Python.h must precede system headers as required by CPython.
+// clang-format off
+#include <Python.h> // IWYU pragma: keep
+// clang-format on
 #include "bridge.hpp"
-#include <Python.h>
+#include "kernel.hpp"
+#include <abstract.h>
 #include <algorithm>
+#include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <dictobject.h>
+#include <exception>
+#include <exports.h>
+#include <longobject.h>
 #include <memory>
+#include <methodobject.h>
+#include <modsupport.h>
+#include <moduleobject.h>
+#include <object.h>
+#include <pycapsule.h>
+#include <pyerrors.h>
+#include <pyport.h>
+#include <pytypedefs.h>
+#include <refcount.h>
 #include <stdexcept>
-#include <string>
+#include <utility>
 #include <vector>
 
 namespace kn = karatsuba_native;
@@ -40,26 +65,28 @@ template <class L> struct Session final : Base {
         engine.max_depth = depth;
     }
     using Words = std::vector<L>;
-    static void little_endian(Words &x) {
+    static void little_endian(Words &local_x) {
         if constexpr (std::endian::native == std::endian::big) {
-            for (auto &v : x) {
-                auto *p = reinterpret_cast<unsigned char *>(&v);
-                std::reverse(p, p + sizeof(L));
+            for (auto &local_v : local_x) {
+                auto *local_p = reinterpret_cast<unsigned char *>(&local_v);
+                std::reverse(local_p, local_p + sizeof(L));
             }
         }
     }
     static Words unpack(PyObject *value) {
+        // NOLINTNEXTLINE(bugprone-signed-bitwise): CPython.
         if (!PyLong_Check(value)) {
             PyErr_SetString(PyExc_TypeError, "operand must be an integer");
             throw std::invalid_argument("integer required");
         }
         constexpr int flags =
+            // NOLINTNEXTLINE(bugprone-signed-bitwise): CPython.
             Py_ASNATIVEBYTES_LITTLE_ENDIAN | Py_ASNATIVEBYTES_UNSIGNED_BUFFER;
-        auto n = PyLong_AsNativeBytes(value, nullptr, 0, flags);
-        if (n < 0) {
+        auto local_n = PyLong_AsNativeBytes(value, nullptr, 0, flags);
+        if (local_n < 0) {
             throw std::runtime_error("integer size");
         }
-        Words words((size_t(n) + sizeof(L) - 1) / sizeof(L));
+        Words words((size_t(local_n) + sizeof(L) - 1) / sizeof(L));
         auto bytes = Py_ssize_t(words.size() * sizeof(L));
         auto used = PyLong_AsNativeBytes(value, words.data(), bytes, flags);
         if (used < 0 || used > bytes) {
@@ -69,9 +96,9 @@ template <class L> struct Session final : Base {
         if (PyLong_IsNegative(value) != 0) {
             // Convert the sign-extended two's complement buffer to magnitude.
             L carry = 1;
-            for (auto &v : words) {
-                v = L(~v) + carry;
-                carry = carry && !v;
+            for (auto &local_v : words) {
+                local_v = L(~local_v) + carry;
+                carry = carry && !local_v;
             }
         }
         kn::trim(words);
@@ -96,11 +123,12 @@ template <class L> struct Session final : Base {
         }
         return value;
     }
-    PyObject *multiply(PyObject *x, PyObject *y,
+    PyObject *multiply(PyObject *local_x, PyObject *local_y,
                        const char *algorithm) override {
-        auto a = unpack(x), b = unpack(y);
-        return to_integer(engine.run(a, b, algorithm),
-                          PyLong_IsNegative(x) != PyLong_IsNegative(y));
+        auto local_a = unpack(local_x), local_b = unpack(local_y);
+        return to_integer(engine.run(local_a, local_b, algorithm),
+                          PyLong_IsNegative(local_x) !=
+                              PyLong_IsNegative(local_y));
     }
     struct Packed {
         std::vector<L> words;
@@ -108,6 +136,10 @@ template <class L> struct Session final : Base {
         std::shared_ptr<L[]> owner;
         kn::View<L> borrowed;
         size_t borrowed_bytes = 0;
+        Packed(Words input, bool sign, std::shared_ptr<L[]> pinned = {},
+               kn::View<L> span = {}, size_t bytes = 0)
+            : words(std::move(input)), negative(sign), owner(std::move(pinned)),
+              borrowed(span), borrowed_bytes(bytes) {}
         kn::View<L> view() const {
             return owner ? borrowed : kn::View<L>(words);
         }
@@ -120,66 +152,75 @@ template <class L> struct Session final : Base {
     PyObject *pack(PyObject *value) override {
         auto words = unpack(value);
         int neg = PyLong_IsNegative(value);
-        auto *p = new Packed{std::move(words), neg != 0};
-        PyObject *cap = PyCapsule_New(p, capsule_name, destroy_packed);
+        auto *local_p = new Packed{std::move(words), neg != 0};
+        PyObject *cap = PyCapsule_New(local_p, capsule_name, destroy_packed);
         if (cap == nullptr) {
-            delete p;
+            delete local_p;
         }
         return cap;
     }
-    PyObject *integer(PyObject *x) override {
-        auto *p = static_cast<Packed *>(PyCapsule_GetPointer(x, capsule_name));
-        if (p == nullptr) {
+    PyObject *integer(PyObject *local_x) override {
+        auto *local_p =
+            static_cast<Packed *>(PyCapsule_GetPointer(local_x, capsule_name));
+        if (local_p == nullptr) {
             return nullptr;
         }
-        return to_integer(p->view(), p->negative);
+        return to_integer(local_p->view(), local_p->negative);
     }
-    PyObject *product(PyObject *x, PyObject *y) override {
-        auto *a = static_cast<Packed *>(PyCapsule_GetPointer(x, capsule_name));
-        auto *b = static_cast<Packed *>(PyCapsule_GetPointer(y, capsule_name));
-        if ((a == nullptr) || (b == nullptr)) {
+    PyObject *product(PyObject *local_x, PyObject *local_y) override {
+        auto *local_a =
+            static_cast<Packed *>(PyCapsule_GetPointer(local_x, capsule_name));
+        auto *local_b =
+            static_cast<Packed *>(PyCapsule_GetPointer(local_y, capsule_name));
+        if ((local_a == nullptr) || (local_b == nullptr)) {
             return nullptr;
         }
-        auto *p = new Packed{
-            engine.run(a->view(), b->view(), "adaptive"),
-            a->negative != b->negative,
+        auto *local_p = new Packed{
+            engine.run(local_a->view(), local_b->view(), "adaptive"),
+            local_a->negative != local_b->negative,
         };
-        PyObject *cap = PyCapsule_New(p, capsule_name, destroy_packed);
+        PyObject *cap = PyCapsule_New(local_p, capsule_name, destroy_packed);
         if (cap == nullptr) {
-            delete p;
+            delete local_p;
         }
         return cap;
     }
-    PyObject *product_view(PyObject *x, PyObject *y) override {
-        auto *a = static_cast<Packed *>(PyCapsule_GetPointer(x, capsule_name));
-        auto *b = static_cast<Packed *>(PyCapsule_GetPointer(y, capsule_name));
-        if ((a == nullptr) || (b == nullptr)) {
+    PyObject *product_view(PyObject *local_x, PyObject *local_y) override {
+        auto *local_a =
+            static_cast<Packed *>(PyCapsule_GetPointer(local_x, capsule_name));
+        auto *local_b =
+            static_cast<Packed *>(PyCapsule_GetPointer(local_y, capsule_name));
+        if ((local_a == nullptr) || (local_b == nullptr)) {
             return nullptr;
         }
-        auto held = engine.borrow(a->view(), b->view());
-        auto *p = held.owner
+        auto held = engine.borrow(local_a->view(), local_b->view());
+        auto *local_p = held.owner
                       ? new Packed{{},
-                                   a->negative != b->negative,
+                                   local_a->negative != local_b->negative,
                                    std::move(held.owner),
                                    held.product,
                                    held.bytes,}
-                      : new Packed{engine.run(a->view(), b->view(), "adaptive"),
-                                   a->negative != b->negative,};
-        PyObject *cap = PyCapsule_New(p, capsule_name, destroy_packed);
+                      : new Packed{engine.run(local_a->view(), local_b->view(), "adaptive"),
+                                   local_a->negative != local_b->negative,};
+        PyObject *cap = PyCapsule_New(local_p, capsule_name, destroy_packed);
         if (cap == nullptr) {
-            delete p;
+            delete local_p;
         }
         return cap;
     }
-    PyObject *limb_count(PyObject *x) override {
-        auto *p = static_cast<Packed *>(PyCapsule_GetPointer(x, capsule_name));
-        return p ? PyLong_FromSize_t(p->view().size()) : nullptr;
+    PyObject *limb_count(PyObject *local_x) override {
+        auto *local_p =
+            static_cast<Packed *>(PyCapsule_GetPointer(local_x, capsule_name));
+        return local_p ? PyLong_FromSize_t(local_p->view().size()) : nullptr;
     }
-    PyObject *storage_bytes(PyObject *x) override {
-        auto *p = static_cast<Packed *>(PyCapsule_GetPointer(x, capsule_name));
-        return p ? PyLong_FromSize_t(p->owner ? p->borrowed_bytes
-                                              : p->words.capacity() * sizeof(L))
-                 : nullptr;
+    PyObject *storage_bytes(PyObject *local_x) override {
+        auto *local_p =
+            static_cast<Packed *>(PyCapsule_GetPointer(local_x, capsule_name));
+        return local_p
+                   ? PyLong_FromSize_t(
+                         local_p->owner ? local_p->borrowed_bytes
+                                        : local_p->words.capacity() * sizeof(L))
+                   : nullptr;
     }
     PyObject *from_limbs(PyObject *values, unsigned long long base,
                          bool negative) override {
@@ -193,12 +234,15 @@ template <class L> struct Session final : Base {
         }
         Words words;
         try {
-            if (base == (1ULL << 31)) {
+            if (base == (1ULL << 31U)) {
                 kn::Wide<L> buffer = 0;
                 unsigned used = 0;
-                for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq); ++i) {
+                for (Py_ssize_t local_i = 0;
+                     // NOLINTNEXTLINE(bugprone-signed-bitwise): CPython.
+                     local_i < PySequence_Fast_GET_SIZE(seq); ++local_i) {
                     auto digit = PyLong_AsUnsignedLongLong(
-                        PySequence_Fast_GET_ITEM(seq, i));
+                        // NOLINTNEXTLINE(bugprone-signed-bitwise): CPython.
+                        PySequence_Fast_GET_ITEM(seq, local_i));
                     if (PyErr_Occurred() || digit >= base) {
                         if (PyErr_Occurred() == nullptr) {
                             PyErr_SetString(PyExc_ValueError,
@@ -209,21 +253,23 @@ template <class L> struct Session final : Base {
                     }
                     buffer |= kn::Wide<L>(digit) << used;
                     used += 31;
-                    if (used >= kn::W<L>) {
+                    if (used >= kn::limb_width<L>) {
                         words.push_back(L(buffer));
-                        buffer >>= kn::W<L>;
-                        used -= kn::W<L>;
+                        buffer >>= kn::limb_width<L>;
+                        used -= kn::limb_width<L>;
                     }
                 }
-                if (used && buffer) {
+                if (used != 0U && buffer != 0U) {
                     words.push_back(L(buffer));
                 }
             } else {
                 {
-                    for (Py_ssize_t i = PySequence_Fast_GET_SIZE(seq);
-                         i-- > 0;) {
+                    // NOLINTNEXTLINE(bugprone-signed-bitwise): CPython.
+                    for (Py_ssize_t local_i = PySequence_Fast_GET_SIZE(seq);
+                         local_i-- > 0;) {
                         auto digit = PyLong_AsUnsignedLongLong(
-                            PySequence_Fast_GET_ITEM(seq, i));
+                            // NOLINTNEXTLINE(bugprone-signed-bitwise): CPython.
+                            PySequence_Fast_GET_ITEM(seq, local_i));
                         if (PyErr_Occurred() || digit >= base) {
                             if (PyErr_Occurred() == nullptr) {
                                 PyErr_SetString(PyExc_ValueError,
@@ -237,9 +283,9 @@ template <class L> struct Session final : Base {
                             kn::Wide<L> value =
                                 (kn::Wide<L>(word) * base) + carry;
                             word = L(value);
-                            carry = value >> kn::W<L>;
+                            carry = value >> kn::limb_width<L>;
                         }
-                        if (carry) {
+                        if (carry != 0U) {
                             words.push_back(L(carry));
                         }
                     }
@@ -251,10 +297,10 @@ template <class L> struct Session final : Base {
         }
         Py_DECREF(seq);
         kn::trim(words);
-        auto *p = new Packed{std::move(words), negative};
-        PyObject *cap = PyCapsule_New(p, capsule_name, destroy_packed);
+        auto *local_p = new Packed{std::move(words), negative};
+        PyObject *cap = PyCapsule_New(local_p, capsule_name, destroy_packed);
         if (cap == nullptr) {
-            delete p;
+            delete local_p;
         }
         return cap;
     }
@@ -265,14 +311,14 @@ template <class L> struct Session final : Base {
             return nullptr;
         }
         for (const auto &[key, value] : counters) {
-            PyObject *n = PyLong_FromUnsignedLongLong(value);
-            if ((n == nullptr) ||
-                PyDict_SetItemString(result, key.c_str(), n) < 0) {
-                Py_XDECREF(n);
+            PyObject *local_n = PyLong_FromUnsignedLongLong(value);
+            if ((local_n == nullptr) ||
+                PyDict_SetItemString(result, key.c_str(), local_n) < 0) {
+                Py_XDECREF(local_n);
                 Py_DECREF(result);
                 return nullptr;
             }
-            Py_DECREF(n);
+            Py_DECREF(local_n);
         }
         return result;
     }
@@ -285,7 +331,8 @@ static void destroy(PyObject *cap) {
 static Base *get(PyObject *cap) {
     return static_cast<Base *>(PyCapsule_GetPointer(cap, "karatsuba.session"));
 }
-static PyObject *create(PyObject *, PyObject *args) {
+static PyObject *create([[maybe_unused]] PyObject *module_object,
+                        PyObject *args) {
     unsigned bits, floor, cutoff, hash, min_limbs, depth;
     Py_ssize_t capacity, max_bytes;
     const char *admission, *split;
@@ -297,112 +344,125 @@ static PyObject *create(PyObject *, PyObject *args) {
                          &direct_limb) == 0) {
         return nullptr;
     }
+    if (capacity < 0 || max_bytes < 0) {
+        PyErr_SetString(PyExc_ValueError, "negative cache capacity");
+        return nullptr;
+    }
     try {
-        Base *s = nullptr;
+        Base *local_s = nullptr;
         switch (bits) {
         case 32:
-            s = new Session<uint32_t>(
-                capacity, floor, cutoff, hash, max_bytes, min_limbs, admission,
-                split, depth, min_work, gate_root_limbs != 0, direct_limb != 0);
+            local_s = new Session<uint32_t>(
+                static_cast<size_t>(capacity), floor, cutoff, hash,
+                static_cast<size_t>(max_bytes), min_limbs, admission, split,
+                depth, min_work, gate_root_limbs != 0, direct_limb != 0);
             break;
 #if KARATSUBA_HAVE64
         case 64:
-            s = new Session<uint64_t>(
-                capacity, floor, cutoff, hash, max_bytes, min_limbs, admission,
-                split, depth, min_work, gate_root_limbs != 0, direct_limb != 0);
+            local_s = new Session<uint64_t>(
+                static_cast<size_t>(capacity), floor, cutoff, hash,
+                static_cast<size_t>(max_bytes), min_limbs, admission, split,
+                depth, min_work, gate_root_limbs != 0, direct_limb != 0);
             break;
 #else
         case 64:
-            s = new Session<uint32_t>(
-                capacity, floor, cutoff, hash, max_bytes, min_limbs, admission,
-                split, depth, min_work, gate_root_limbs != 0, direct_limb != 0);
+            local_s = new Session<uint32_t>(
+                static_cast<size_t>(capacity), floor, cutoff, hash,
+                static_cast<size_t>(max_bytes), min_limbs, admission, split,
+                depth, min_work, gate_root_limbs != 0, direct_limb != 0);
             break;
 #endif
         default:
             PyErr_SetString(PyExc_ValueError, "unsupported limb width");
             return nullptr;
         }
-        PyObject *cap = PyCapsule_New(s, "karatsuba.session", destroy);
+        PyObject *cap = PyCapsule_New(local_s, "karatsuba.session", destroy);
         if (cap == nullptr) {
-            delete s;
+            delete local_s;
         }
         return cap;
-    } catch (const std::exception &e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
+    } catch (const std::exception &local_e) {
+        PyErr_SetString(PyExc_RuntimeError, local_e.what());
         return nullptr;
     }
 }
-static PyObject *multiply(PyObject *, PyObject *args) {
-    PyObject *cap, *x, *y;
+static PyObject *multiply([[maybe_unused]] PyObject *module_object,
+                          PyObject *args) {
+    PyObject *cap, *local_x, *local_y;
     const char *algorithm;
-    if (PyArg_ParseTuple(args, "OOOs", &cap, &x, &y, &algorithm) == 0) {
+    if (PyArg_ParseTuple(args, "OOOs", &cap, &local_x, &local_y, &algorithm) ==
+        0) {
         return nullptr;
     }
-    auto *s = get(cap);
-    if (s == nullptr) {
+    auto *local_s = get(cap);
+    if (local_s == nullptr) {
         return nullptr;
     }
     try {
-        return s->multiply(x, y, algorithm);
-    } catch (const std::exception &e) {
+        return local_s->multiply(local_x, local_y, algorithm);
+    } catch (const std::exception &local_e) {
         if (PyErr_Occurred() == nullptr) {
-            PyErr_SetString(PyExc_RuntimeError, e.what());
+            PyErr_SetString(PyExc_RuntimeError, local_e.what());
         }
         return nullptr;
     }
 }
-static PyObject *pack(PyObject *, PyObject *args) {
-    PyObject *cap, *x;
-    if (PyArg_ParseTuple(args, "OO", &cap, &x) == 0) {
+static PyObject *pack([[maybe_unused]] PyObject *module_object,
+                      PyObject *args) {
+    PyObject *cap, *local_x;
+    if (PyArg_ParseTuple(args, "OO", &cap, &local_x) == 0) {
         return nullptr;
     }
-    auto *s = get(cap);
-    if (s == nullptr) {
+    auto *local_s = get(cap);
+    if (local_s == nullptr) {
         return nullptr;
     }
     try {
-        return s->pack(x);
-    } catch (const std::exception &e) {
+        return local_s->pack(local_x);
+    } catch (const std::exception &local_e) {
         if (PyErr_Occurred() == nullptr) {
-            PyErr_SetString(PyExc_RuntimeError, e.what());
+            PyErr_SetString(PyExc_RuntimeError, local_e.what());
         }
         return nullptr;
     }
 }
-static PyObject *integer(PyObject *, PyObject *args) {
-    PyObject *cap, *x;
-    if (PyArg_ParseTuple(args, "OO", &cap, &x) == 0) {
+static PyObject *integer([[maybe_unused]] PyObject *module_object,
+                         PyObject *args) {
+    PyObject *cap, *local_x;
+    if (PyArg_ParseTuple(args, "OO", &cap, &local_x) == 0) {
         return nullptr;
     }
-    auto *s = get(cap);
+    auto *local_s = get(cap);
     try {
-        return (s != nullptr) ? s->integer(x) : nullptr;
-    } catch (const std::exception &e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return (local_s != nullptr) ? local_s->integer(local_x) : nullptr;
+    } catch (const std::exception &local_e) {
+        PyErr_SetString(PyExc_RuntimeError, local_e.what());
         return nullptr;
     }
 }
-static PyObject *product(PyObject *, PyObject *args) {
-    PyObject *cap, *x, *y;
-    if (PyArg_ParseTuple(args, "OOO", &cap, &x, &y) == 0) {
+static PyObject *product([[maybe_unused]] PyObject *module_object,
+                         PyObject *args) {
+    PyObject *cap, *local_x, *local_y;
+    if (PyArg_ParseTuple(args, "OOO", &cap, &local_x, &local_y) == 0) {
         return nullptr;
     }
-    auto *s = get(cap);
-    if (s == nullptr) {
+    auto *local_s = get(cap);
+    if (local_s == nullptr) {
         return nullptr;
     }
     try {
-        return s->product(x, y);
-    } catch (const std::exception &e) {
+        return local_s->product(local_x, local_y);
+    } catch (const std::exception &local_e) {
         if (PyErr_Occurred() == nullptr) {
-            PyErr_SetString(PyExc_RuntimeError, e.what());
+            PyErr_SetString(PyExc_RuntimeError, local_e.what());
         }
         return nullptr;
     }
 }
-static PyObject *product_view(PyObject *, PyObject *args) {
-    PyObject *cap, *x, *y;
-    if (PyArg_ParseTuple(args, "OOO", &cap, &x, &y) == 0) {
+static PyObject *product_view([[maybe_unused]] PyObject *module_object,
+                              PyObject *args) {
+    PyObject *cap, *local_x, *local_y;
+    if (PyArg_ParseTuple(args, "OOO", &cap, &local_x, &local_y) == 0) {
         return nullptr;
     }
     auto *session = get(cap);
@@ -410,31 +470,34 @@ static PyObject *product_view(PyObject *, PyObject *args) {
         return nullptr;
     }
     try {
-        return session->product_view(x, y);
-    } catch (const std::exception &e) {
+        return session->product_view(local_x, local_y);
+    } catch (const std::exception &local_e) {
         if (PyErr_Occurred() == nullptr) {
-            PyErr_SetString(PyExc_RuntimeError, e.what());
+            PyErr_SetString(PyExc_RuntimeError, local_e.what());
         }
         return nullptr;
     }
 }
-static PyObject *limb_count(PyObject *, PyObject *args) {
-    PyObject *cap, *x;
-    if (PyArg_ParseTuple(args, "OO", &cap, &x) == 0) {
+static PyObject *limb_count([[maybe_unused]] PyObject *module_object,
+                            PyObject *args) {
+    PyObject *cap, *local_x;
+    if (PyArg_ParseTuple(args, "OO", &cap, &local_x) == 0) {
         return nullptr;
     }
     auto *session = get(cap);
-    return (session != nullptr) ? session->limb_count(x) : nullptr;
+    return (session != nullptr) ? session->limb_count(local_x) : nullptr;
 }
-static PyObject *storage_bytes(PyObject *, PyObject *args) {
-    PyObject *cap, *x;
-    if (PyArg_ParseTuple(args, "OO", &cap, &x) == 0) {
+static PyObject *storage_bytes([[maybe_unused]] PyObject *module_object,
+                               PyObject *args) {
+    PyObject *cap, *local_x;
+    if (PyArg_ParseTuple(args, "OO", &cap, &local_x) == 0) {
         return nullptr;
     }
     auto *session = get(cap);
-    return (session != nullptr) ? session->storage_bytes(x) : nullptr;
+    return (session != nullptr) ? session->storage_bytes(local_x) : nullptr;
 }
-static PyObject *from_limbs(PyObject *, PyObject *args) {
+static PyObject *from_limbs([[maybe_unused]] PyObject *module_object,
+                            PyObject *args) {
     PyObject *cap, *values;
     unsigned long long base;
     int negative = 0;
@@ -447,53 +510,58 @@ static PyObject *from_limbs(PyObject *, PyObject *args) {
     }
     try {
         return session->from_limbs(values, base, negative != 0);
-    } catch (const std::exception &e) {
+    } catch (const std::exception &local_e) {
         if (PyErr_Occurred() == nullptr) {
-            PyErr_SetString(PyExc_RuntimeError, e.what());
+            PyErr_SetString(PyExc_RuntimeError, local_e.what());
         }
         return nullptr;
     }
 }
-static PyObject *clear(PyObject *, PyObject *cap) {
-    auto *s = get(cap);
-    if (s == nullptr) {
+static PyObject *clear([[maybe_unused]] PyObject *module_object,
+                       PyObject *cap) {
+    auto *local_s = get(cap);
+    if (local_s == nullptr) {
         return nullptr;
     }
     try {
-        s->clear();
+        local_s->clear();
         Py_RETURN_NONE;
-    } catch (const std::exception &e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
+    } catch (const std::exception &local_e) {
+        PyErr_SetString(PyExc_RuntimeError, local_e.what());
         return nullptr;
     }
 }
-static PyObject *freeze(PyObject *, PyObject *cap) {
-    auto *s = get(cap);
-    if (s == nullptr) {
+static PyObject *freeze([[maybe_unused]] PyObject *module_object,
+                        PyObject *cap) {
+    auto *local_s = get(cap);
+    if (local_s == nullptr) {
         return nullptr;
     }
     try {
-        s->freeze();
+        local_s->freeze();
         Py_RETURN_NONE;
-    } catch (const std::exception &e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
+    } catch (const std::exception &local_e) {
+        PyErr_SetString(PyExc_RuntimeError, local_e.what());
         return nullptr;
     }
 }
-static PyObject *stats(PyObject *, PyObject *cap) {
-    auto *s = get(cap);
+static PyObject *stats([[maybe_unused]] PyObject *module_object,
+                       PyObject *cap) {
+    auto *local_s = get(cap);
     try {
-        return (s != nullptr) ? s->stats() : nullptr;
-    } catch (const std::exception &e) {
-        PyErr_SetString(PyExc_RuntimeError, e.what());
+        return (local_s != nullptr) ? local_s->stats() : nullptr;
+    } catch (const std::exception &local_e) {
+        PyErr_SetString(PyExc_RuntimeError, local_e.what());
         return nullptr;
     }
 }
-static PyObject *direct(PyObject *, PyObject *args) {
-    PyObject *x, *y;
+static PyObject *direct([[maybe_unused]] PyObject *module_object,
+                        PyObject *args) {
+    PyObject *local_x, *local_y;
     unsigned bits, cutoff;
     const char *mode;
-    if (PyArg_ParseTuple(args, "OOIIs", &x, &y, &bits, &cutoff, &mode) == 0) {
+    if (PyArg_ParseTuple(args, "OOIIs", &local_x, &local_y, &bits, &cutoff,
+                         &mode) == 0) {
         return nullptr;
     }
     try {
@@ -501,15 +569,15 @@ static PyObject *direct(PyObject *, PyObject *args) {
         if (bits == 64) {
             return Session<uint64_t>(0, 0, cutoff, 64, 0, 0, "Always",
                                      "AdaptiveMask", 0)
-                .multiply(x, y, mode);
+                .multiply(local_x, local_y, mode);
         }
 #endif
         return Session<uint32_t>(0, 0, cutoff, 64, 0, 0, "Always",
                                  "AdaptiveMask", 0)
-            .multiply(x, y, mode);
-    } catch (const std::exception &e) {
+            .multiply(local_x, local_y, mode);
+    } catch (const std::exception &local_e) {
         if (PyErr_Occurred() == nullptr) {
-            PyErr_SetString(PyExc_RuntimeError, e.what());
+            PyErr_SetString(PyExc_RuntimeError, local_e.what());
         }
         return nullptr;
     }
@@ -531,6 +599,19 @@ static PyMethodDef methods[] = {
     {nullptr, nullptr, 0, nullptr},
 };
 static PyModuleDef module = {
-    PyModuleDef_HEAD_INIT, "_native", nullptr, -1, methods,
+    // NOLINTNEXTLINE(bugprone-signed-bitwise): CPython macro uses signed flags.
+    PyModuleDef_HEAD_INIT,
+    "_native",
+    nullptr,
+    -1,
+    methods,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
 };
+// CPython requires this exact extension initialization symbol.
+// NOLINTNEXTLINE(bugprone-reserved-identifier)
+PyMODINIT_FUNC PyInit__native();
+// NOLINTNEXTLINE(bugprone-reserved-identifier)
 PyMODINIT_FUNC PyInit__native() { return PyModule_Create(&module); }
