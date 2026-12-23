@@ -28,7 +28,7 @@ def test_pack_roundtrip(radix: int) -> None:
 
 
 @pytest.mark.parametrize("radix", [2, 3, 7, 10, 12, 10**9])
-@pytest.mark.parametrize("algorithm", ["schoolbook", "karatsuba"])
+@pytest.mark.parametrize("algorithm", ["schoolbook", "karatsuba", "toom3"])
 def test_native_packed(radix: int, algorithm: str) -> None:
     pytest.importorskip("karatsuba._radix")
     from karatsuba.radix import multiply_packed  # noqa: PLC0415

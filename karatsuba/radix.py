@@ -147,11 +147,15 @@ def multiply_packed(
     radix: int,
     algorithm: str = "karatsuba",
     cutoff: int = 2,
+    bits: int = 32,
 ) -> tuple[int, ...]:
-    """Multiply 32-bit packed limbs using the optional native extension."""
+    """Multiply packed limbs using the optional native extension."""
     from karatsuba import _radix  # type: ignore[attr-defined]  # noqa: PLC0415
 
-    base, exponent = pack_parameters(radix)
+    if bits != 32:
+        msg = "native radix currently supports 32-bit limbs only"
+        raise ValueError(msg)
+    base, exponent = pack_parameters(radix, bits)
     if not exponent:
         msg = "radix does not fit a 32-bit packed limb"
         raise ValueError(msg)
