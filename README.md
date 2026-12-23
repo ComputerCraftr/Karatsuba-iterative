@@ -44,6 +44,42 @@ assert session.multiply(-y, x) == -x * y
 
 See the [native measurements](benchmarks/results/native/README.md) for the costs of conversion, reuse and competing libraries.
 
+## Structured inputs and factor products
+
+These opt-in modules use the same wheel. The original binary multiplication APIs remain independent.
+
+```python
+from karatsuba.factors import product, verify_factorization
+from karatsuba.morphism import Morphism
+from karatsuba.packed_dag import prepare
+from karatsuba.radix import PackedSession, RadixSession
+from karatsuba.sorted_words import SortedWord
+
+decimal = PackedSession(10)
+assert decimal.multiply(-123, 456) == -56088
+assert RadixSession(7).multiply(144, 99) == 14256
+
+rules = Morphism(2, {0: (0, 1), 1: (1, 0)})
+packed = prepare(rules, (0,), -7).run(3)
+assert packed.length == 8 and int(packed) == -7 * 0b01101001
+assert rules.multiply_scalar((0,), 3, -7, modulus=97).value == int(packed) % 97
+
+a = SortedWord.from_counts(10, {0: 2, 1: 2, 9: 1})
+b = SortedWord.from_digits(10, [2, 2, 5])
+assert int(a.product(b)) == 119 * 225
+assert a.scale(-7).modulo(81) == -833 % 81
+
+assert product([2, -3, 3, 6]) == -108
+assert verify_factorization(-108, [(-3, 3), (4, 1)])
+```
+
+- `RadixSession` accepts any integer base of at least two. Its Python cutoff is in radix digits with a minimum of eight. `PackedSession` uses a cutoff in packed limbs, with a native minimum of two. `pack`, `multiply_packed` and `unpack` in `karatsuba.radix` use little-endian magnitude tuples. A session fixes the representation. The default 32-bit packing gives nine decimal digits per limb. Explicit 64-bit packing gives eighteen on native targets with double-width arithmetic. Use the Python API for a radix too large for a limb.
+- `Morphism` accepts a most-significant-first seed. Optional `coding` maps symbols to output digits. Missing replacements preserve symbols and empty replacements erase them. `prepare` binds a scalar and rule table for reuse. `run` returns a signed packed product with the original expanded digit length. Native exact lengths must fit `size_t`. Use `multiply_scalar(..., modulus=q)` for large modular queries. `BlockMultiplier` separately caches opaque input blocks per scalar and radix context.
+- `SortedWord` validates nondecreasing digits or accepts a sparse histogram with positive counts. Its product and scalar methods keep the result sparse until `int` or `modulo` is requested.
+- `product` defaults to a balanced tree. Try `strategy="weighted"` or `strategy="packed"` with `pack_bits=32` or `64`. `karatsuba.buckets.FactorBuckets` caches small-factor multisets across batches. `verify_factorization` checks exact equality of supplied integer powers with nonnegative exponents. It accepts composite bases. It neither discovers factors nor certifies primality.
+
+See the [structured benchmark report](benchmarks/results/structured/README.md) for conversion boundaries, measured crossovers, raw samples and reproduction instructions.
+
 ## Reuse a product
 
 ```python
