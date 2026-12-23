@@ -17,7 +17,11 @@
 #include <string>
 #include <vector>
 
-using boost::multiprecision::cpp_int;
+// Specify the inline capacity explicitly for these small-factor trees.
+// The default two-limb union triggers ArrayBound diagnostics in Boost's
+// multiply.hpp during static analysis. Keep this arm separately labelled.
+using cpp_int =
+    boost::multiprecision::number<boost::multiprecision::cpp_int_backend<256>>;
 #if KARATSUBA_HAVE64
 using Limb = std::uint64_t;
 #else
@@ -147,7 +151,12 @@ int main(int argc, char **argv) try {
                     std::chrono::duration_cast<std::chrono::nanoseconds>(end -
                                                                          start)
                         .count();
-                const char *names[] = {"native", "boost", "gmp", "flint"};
+                const char *names[] = {
+                    "native",
+                    "boost-inline256",
+                    "gmp",
+                    "flint",
+                };
                 std::cout << count << ',' << trial << ',' << names[arm] << ','
                           << ns << '\n';
             }
