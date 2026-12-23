@@ -2,6 +2,8 @@
 #include <Python.h>
 #include <algorithm>
 #include <queue>
+#include <cstdint>
+#include <limits>
 #include <string_view>
 #include <vector>
 
@@ -14,13 +16,70 @@ static size_t bits(PyObject* value) {
     if (!n) return 0;
     size_t result = PyLong_AsSize_t(n); Py_DECREF(n); return result;
 }
+static PyObject* balanced_product(PyObject** values, Py_ssize_t begin, Py_ssize_t end) {
+    if (begin == end) return PyLong_FromLong(1);
+    if (end - begin == 1) { Py_INCREF(values[begin]); return values[begin]; }
+    Py_ssize_t middle = begin + (end - begin) / 2;
+    PyObject* left = balanced_product(values, begin, middle);
+    if (!left) return nullptr;
+    PyObject* right = balanced_product(values, middle, end);
+    if (!right) { Py_DECREF(left); return nullptr; }
+    PyObject* result = PyNumber_Multiply(left, right);
+    Py_DECREF(left); Py_DECREF(right);
+    return result;
+}
 static PyObject* product(PyObject*, PyObject* args) {
     PyObject* iterable; const char* mode = "weighted";
     if (!PyArg_ParseTuple(args, "O|s", &iterable, &mode)) return nullptr;
     const bool balanced = std::string_view(mode) == "balanced";
-    if (!balanced && std::string_view(mode) != "weighted") { PyErr_SetString(PyExc_ValueError, "unknown product strategy"); return nullptr; }
+    const bool packed = std::string_view(mode) == "packed32" || std::string_view(mode) == "packed64";
+    if (!balanced && !packed && std::string_view(mode) != "weighted") { PyErr_SetString(PyExc_ValueError, "unknown product strategy"); return nullptr; }
     PyObject* seq = PySequence_Fast(iterable, "factors must be iterable");
     if (!seq) return nullptr;
+    if (packed) {
+        uint64_t limit = std::string_view(mode) == "packed32" ? UINT32_MAX : UINT64_MAX;
+        uint64_t accumulator = 1; bool negative = false;
+        PyObject* chunks = PyList_New(0);
+        if (!chunks) { Py_DECREF(seq); return nullptr; }
+        auto append = [&]() -> bool {
+            PyObject* number = PyLong_FromUnsignedLongLong(accumulator);
+            if (negative && number) { PyObject* tmp = PyNumber_Negative(number); Py_DECREF(number); number = tmp; }
+            if (!number) return false;
+            int status = PyList_Append(chunks, number); Py_DECREF(number);
+            accumulator = 1; negative = false; return status == 0;
+        };
+        for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq); ++i) {
+            PyObject* x = PySequence_Fast_GET_ITEM(seq, i);
+            if (!PyLong_Check(x)) { PyErr_SetString(PyExc_TypeError, "factors must be integers"); Py_DECREF(chunks); Py_DECREF(seq); return nullptr; }
+            PyObject* magnitude = PyNumber_Absolute(x);
+            if (!magnitude) { Py_DECREF(chunks); Py_DECREF(seq); return nullptr; }
+            uint64_t value = PyLong_AsUnsignedLongLong(magnitude); Py_DECREF(magnitude);
+            bool large = PyErr_Occurred() != nullptr;
+            if (large) PyErr_Clear();
+            if (large || value > limit) {
+                if (!append() || PyList_Append(chunks, x) < 0) { Py_DECREF(chunks); Py_DECREF(seq); return nullptr; }
+                continue;
+            }
+            if (value && accumulator > limit / value && !append()) { Py_DECREF(chunks); Py_DECREF(seq); return nullptr; }
+            accumulator *= value;
+            PyObject* zero = PyLong_FromLong(0); int sign = PyObject_RichCompareBool(x, zero, Py_LT); Py_DECREF(zero);
+            if (sign < 0) { Py_DECREF(chunks); Py_DECREF(seq); return nullptr; }
+            negative ^= sign != 0;
+        }
+        if (!append()) { Py_DECREF(chunks); Py_DECREF(seq); return nullptr; }
+        Py_DECREF(seq);
+        PyObject* callargs = Py_BuildValue("Os", chunks, "weighted"); Py_DECREF(chunks);
+        if (!callargs) return nullptr;
+        PyObject* result = product(nullptr, callargs); Py_DECREF(callargs); return result;
+    }
+    if (balanced) {
+        for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq); ++i) {
+            if (!PyLong_Check(PySequence_Fast_GET_ITEM(seq, i))) { Py_DECREF(seq); PyErr_SetString(PyExc_TypeError, "factors must be integers"); return nullptr; }
+        }
+        PyObject* result = balanced_product(PySequence_Fast_ITEMS(seq), 0, PySequence_Fast_GET_SIZE(seq));
+        Py_DECREF(seq);
+        return result;
+    }
     std::priority_queue<Entry, std::vector<Entry>, Larger> heap;
     size_t order = 0;
     auto cleanup = [&]() { while (!heap.empty()) { Py_DECREF(heap.top().value); heap.pop(); } Py_DECREF(seq); };
@@ -68,6 +127,71 @@ static PyObject* verify(PyObject*, PyObject* args) {
         zero_product = zero_product || (is_zero && positive);
     }
     if (zero_product) { Py_DECREF(seq); PyObject* zero = PyLong_FromLong(0); int equal = PyObject_RichCompareBool(target, zero, Py_EQ); Py_DECREF(zero); return equal < 0 ? nullptr : PyBool_FromLong(equal); }
+    // Strip all powers of two before checking exact trailing-zero and bit bounds.
+    size_t target_width = bits(target), twos = 0, lower = 1, upper = 0;
+    bool odd_nonunit = false;
+    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq); ++i) {
+        PyObject* item = PySequence_Fast(PySequence_Fast_GET_ITEM(seq, i), "factor must be a pair");
+        if (!item) { Py_DECREF(seq); return nullptr; }
+        PyObject* base = PySequence_Fast_GET_ITEM(item, 0);
+        PyObject* exponent = PySequence_Fast_GET_ITEM(item, 1);
+        PyObject* magnitude = PyNumber_Absolute(base);
+        PyObject* neg = magnitude ? PyNumber_Negative(magnitude) : nullptr;
+        PyObject* lowbit = neg ? PyNumber_And(magnitude, neg) : nullptr;
+        Py_XDECREF(neg);
+        if (!lowbit) { Py_XDECREF(magnitude); Py_DECREF(item); Py_DECREF(seq); return nullptr; }
+        size_t trailing = bits(lowbit); Py_DECREF(lowbit);
+        if (trailing) --trailing;
+        PyObject* amount = PyLong_FromSize_t(trailing);
+        PyObject* odd = amount ? PyNumber_Rshift(magnitude, amount) : nullptr;
+        Py_XDECREF(amount); Py_DECREF(magnitude);
+        if (!odd) { Py_DECREF(item); Py_DECREF(seq); return nullptr; }
+        size_t width = bits(odd); Py_DECREF(odd);
+        unsigned long long exp = PyLong_AsUnsignedLongLong(exponent);
+        if (PyErr_Occurred()) { PyErr_Clear(); exp = ~0ULL; }
+        Py_DECREF(item);
+        if (trailing && exp > (target_width - std::min(twos, target_width)) / trailing) { Py_DECREF(seq); Py_RETURN_FALSE; }
+        twos += trailing * exp;
+        if (width > 1 && exp) {
+            odd_nonunit = true;
+            if (exp > target_width / (width - 1)) { Py_DECREF(seq); Py_RETURN_FALSE; }
+            size_t add = (width - 1) * exp;
+            if (lower > target_width || add > target_width - lower) { Py_DECREF(seq); Py_RETURN_FALSE; }
+            lower += add;
+            if (exp > target_width / width || upper > target_width - std::min(target_width, size_t(exp * width))) upper = target_width;
+            else upper += size_t(exp * width);
+        }
+    }
+    PyObject* magnitude = PyNumber_Absolute(target);
+    PyObject* neg = magnitude ? PyNumber_Negative(magnitude) : nullptr;
+    PyObject* lowbit = neg ? PyNumber_And(magnitude, neg) : nullptr;
+    Py_XDECREF(neg); Py_XDECREF(magnitude);
+    if (!lowbit) { Py_DECREF(seq); return nullptr; }
+    size_t target_twos = bits(lowbit); Py_DECREF(lowbit);
+    if (target_twos) --target_twos;
+    if (twos != target_twos || (odd_nonunit && (twos > target_width || lower > target_width - twos || upper < target_width - twos))) { Py_DECREF(seq); Py_RETURN_FALSE; }
+    if (!odd_nonunit && target_width != twos + 1) { Py_DECREF(seq); Py_RETURN_FALSE; }
+    PyObject* one = PyLong_FromLong(1);
+    PyObject* shift = PyLong_FromLong(64);
+    PyObject* modulus = PyNumber_Lshift(one, shift);
+    Py_DECREF(shift);
+    PyObject* residue = one;
+    if (!modulus) { Py_DECREF(seq); Py_DECREF(residue); return nullptr; }
+    for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq); ++i) {
+        PyObject* item = PySequence_Fast(PySequence_Fast_GET_ITEM(seq, i), "factor must be a pair");
+        if (!item) { Py_DECREF(seq); Py_DECREF(residue); Py_DECREF(modulus); return nullptr; }
+        PyObject* power = PyNumber_Power(PySequence_Fast_GET_ITEM(item, 0), PySequence_Fast_GET_ITEM(item, 1), modulus);
+        Py_DECREF(item);
+        if (!power) { Py_DECREF(seq); Py_DECREF(residue); Py_DECREF(modulus); return nullptr; }
+        PyObject* intermediate = PyNumber_Multiply(residue, power); Py_DECREF(power); Py_DECREF(residue);
+        if (!intermediate) { Py_DECREF(seq); Py_DECREF(modulus); return nullptr; }
+        residue = PyNumber_Remainder(intermediate, modulus); Py_DECREF(intermediate);
+        if (!residue) { Py_DECREF(seq); Py_DECREF(modulus); return nullptr; }
+    }
+    PyObject* expected = PyNumber_Remainder(target, modulus); Py_DECREF(modulus);
+    if (!expected) { Py_DECREF(seq); Py_DECREF(residue); return nullptr; }
+    int same = PyObject_RichCompareBool(residue, expected, Py_EQ); Py_DECREF(expected); Py_DECREF(residue);
+    if (same <= 0) { Py_DECREF(seq); if (same < 0) return nullptr; Py_RETURN_FALSE; }
     PyObject* total = PyLong_FromLong(1);
     for (Py_ssize_t i = 0; i < PySequence_Fast_GET_SIZE(seq); ++i) {
         PyObject* item = PySequence_Fast(PySequence_Fast_GET_ITEM(seq, i), "factor must be a pair");

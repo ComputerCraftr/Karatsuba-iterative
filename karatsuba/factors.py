@@ -27,6 +27,8 @@ def product(  # noqa: C901
         if pack_bits not in (32, 64):
             msg = "pack_bits must be 32 or 64"
             raise ValueError(msg)
+        if _native is not None:
+            return int(_native.product(factors, f"packed{pack_bits}"))
         packed: list[int] = []
         accumulator = 1
         for value in factors:
@@ -110,4 +112,6 @@ def verify_factorization(  # noqa: C901, PLR0911, PLR0912
         residue = (residue * pow(base, exponent, 1 << 64)) & ((1 << 64) - 1)
     if residue != n % (1 << 64):
         return False
+    if _native is not None:
+        return bool(_native.verify_factorization(n, terms))
     return product(pow(base, exponent) for base, exponent in terms) == n

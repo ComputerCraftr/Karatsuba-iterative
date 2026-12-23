@@ -54,3 +54,18 @@ def test_packing_boundaries() -> None:
     assert product(values, strategy="packed", pack_bits=64) == math.prod(values)
     with pytest.raises(ValueError, match="pack_bits"):
         product(values, strategy="packed", pack_bits=16)
+
+
+def test_native_verification_if_available() -> None:
+    native = pytest.importorskip("karatsuba._factors")
+    examples = [
+        (1, []),
+        (0, [(0, 1), (7, 10**30)]),
+        (1, [(0, 0), (-1, 10**30)]),
+        (-108, [(2, 2), (-3, 3)]),
+        (2**1000, [(4, 300), (2, 400)]),
+    ]
+    for value, factors in examples:
+        assert native.verify_factorization(value, factors)
+        assert not native.verify_factorization(value + 1, factors)
+    assert not native.verify_factorization(1, [(6, 10**30)])
