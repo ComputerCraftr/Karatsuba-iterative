@@ -100,6 +100,12 @@ class SortedWord:
         """Materialize this word as an integer."""
         return int(SparseProduct(self.radix, self.numerator(), self.radix - 1))
 
+    def scale(self, scalar: int) -> SparseProduct:
+        """Keep the signed scalar product sparse until materialization."""
+        factor = index(scalar)
+        terms = tuple((e, factor * c) for e, c in self.numerator()) if factor else ()
+        return SparseProduct(self.radix, terms, self.radix - 1)
+
     def product(self, other: Self) -> SparseProduct:
         """Convolve numerator terms, combining equal powers before any expansion."""
         if self.radix != other.radix:

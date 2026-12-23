@@ -41,3 +41,12 @@ def test_validation() -> None:
         SortedWord.from_counts(2, {}).product(SortedWord.from_counts(2, {})).modulo(0)
     with pytest.raises(ArithmeticError):
         int(SparseProduct(2, ((0, 1),), 2))
+
+
+@pytest.mark.parametrize("base,digit", [(2, 0), (2, 1), (10, 9), (12, 7)])
+def test_scale(base: int, digit: int) -> None:
+    word = SortedWord.from_digits(base, [digit])
+    scalar = -(1 << 203) + 47
+    assert int(word.scale(scalar)) == scalar * digit
+    assert word.scale(scalar).modulo(9) == scalar * digit % 9
+    assert int(word.scale(0)) == 0
