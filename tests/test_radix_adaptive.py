@@ -43,3 +43,16 @@ def test_packed_signed_context(base: int) -> None:
     assert session.multiply(y, x) == x * y
     assert session.stats()["hits"] == hits + 1
     assert PackedSession(base).stats()["hits"] == 0
+
+
+def test_native_cached_upper_complement() -> None:
+    ext = pytest.importorskip("karatsuba._radix")
+    base = 10**9
+    cache = ext.create_cache(base, 32, 128)
+    high_x, high_y = (5, 6, 7, 8), (1, 2, 3, 4)
+    ext.multiply(high_x, high_y, base, 8, "adaptive", 32, cache)
+    x, y = (11,) * 6 + high_x, (13,) * 6 + high_y
+    result = ext.multiply(y, x, base, 8, "adaptive", 32, cache)
+    assert unpack(result, 10) == unpack(x, 10) * unpack(y, 10)
+    assert ext.stats(cache)["prior_hits"] == 1
+    assert ext.stats(cache)["shifted"] == 1

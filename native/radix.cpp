@@ -8,6 +8,7 @@
 
 namespace {
 template <class Limb, class Wide> struct Kernel {
+    static_assert(sizeof(Wide) >= 2 * sizeof(Limb));
     using Digits = std::vector<Limb>;
     static void trim(Digits &a) {
         while (!a.empty() && a.back() == 0)
@@ -60,6 +61,8 @@ template <class Limb, class Wide> struct Kernel {
     static Digits schoolbook(const Digits &a, const Digits &b, Wide base) {
         if (a.empty() || b.empty())
             return {};
+        // Each step including the old output and incoming carry is bounded by
+        // (B - 1)^2 + 2(B - 1) = B^2 - 1. The final carry slot is fresh.
         Digits out(a.size() + b.size(), 0);
         for (std::size_t i = 0; i < a.size(); ++i) {
             Wide carry = 0;
@@ -149,14 +152,13 @@ template <class Limb, class Wide> struct Kernel {
         std::size_t calls = 0, hits = 0, prior_hits = 0, shifted = 0,
                     karatsuba = 0, toom3 = 0;
     };
-    static const Digits *lookup(Cache *cache, const Digits &a,
-                                const Digits &b) {
+    static const Entry *lookup(Cache *cache, const Digits &a, const Digits &b) {
         if (!cache)
             return nullptr;
         for (auto it = cache->entries.rbegin(); it != cache->entries.rend();
              ++it)
             if ((it->a == a && it->b == b) || (it->a == b && it->b == a))
-                return &it->product;
+                return &*it;
         return nullptr;
     }
     static void store(Cache *cache, const Digits &a, const Digits &b,
@@ -172,52 +174,71 @@ template <class Limb, class Wide> struct Kernel {
                            Cache *cache = nullptr, bool adaptive = false) {
         if (auto *hit = lookup(cache, a, b)) {
             ++cache->hits;
-            for (auto it = cache->entries.rbegin(); it != cache->entries.rend();
-                 ++it)
-                if (&it->product == hit) {
-                    if (it->epoch < cache->calls)
-                        ++cache->prior_hits;
-                    break;
-                }
-            return *hit;
+            if (hit->epoch < cache->calls)
+                ++cache->prior_hits;
+            return hit->product;
         }
         if (a.empty() || b.empty())
             return {};
 
-        if (std::min(a.size(), b.size()) <= std::max<std::size_t>(cutoff, 2)) {
+        if (base < 8 ||
+            std::min(a.size(), b.size()) <= std::max<std::size_t>(cutoff, 2)) {
             auto value = schoolbook(a, b, base);
             store(cache, a, b, value);
             return value;
         }
         auto t = (std::max(a.size(), b.size()) + 2) / 3;
         std::size_t m = std::min(a.size(), b.size()) / 2;
-        bool cached_split = false;
+        const size_t small = std::min(a.size(), b.size()),
+                     large = std::max(a.size(), b.size());
+        bool use_three = (toom || adaptive) && 2 * t < small;
         if (adaptive && cache) {
-            auto count = cache->entries.size();
-            for (std::size_t i = 0; i < std::min<std::size_t>(count, 8); ++i) {
+            // Compare the recent operands directly with the endpoint spans.
+            // A high block of w limbs starts at large-w, not at w.
+            auto matches = [](const Digits &x, const Digits &key, size_t off,
+                              size_t n) {
+                if (off >= x.size())
+                    return false;
+                n = std::min(n, x.size() - off);
+                while (n && !x[off + n - 1])
+                    --n;
+                return n == key.size() &&
+                       std::equal(key.begin(), key.end(), x.begin() + off);
+            };
+            const auto count = cache->entries.size();
+            for (size_t i = 0; i < std::min<size_t>(count, 8); ++i) {
                 const auto &e = cache->entries[count - 1 - i];
-                for (auto width : {e.a.size(), e.b.size()}) {
-                    if (width < std::min(a.size(), b.size()) / 3 ||
-                        width > 2 * std::min(a.size(), b.size()) / 3 || !width)
-                        continue;
-                    auto lo_a = slice(a, 0, width), lo_b = slice(b, 0, width);
-                    auto hi_a = slice(a, width, a.size()),
-                         hi_b = slice(b, width, b.size());
-                    if (lookup(cache, lo_a, lo_b) ||
-                        lookup(cache, hi_a, hi_b)) {
-                        m = width;
-                        if (m != std::min(a.size(), b.size()) / 2)
-                            ++cache->shifted;
-                        cached_split = true;
-                        break;
-                    }
-                }
-                if (cached_split)
+                auto w = std::max(e.a.size(), e.b.size());
+                if (w > large || !w)
+                    continue;
+                auto pair_matches = [&](size_t off) {
+                    return (matches(a, e.a, off, w) &&
+                            matches(b, e.b, off, w)) ||
+                           (matches(a, e.b, off, w) && matches(b, e.a, off, w));
+                };
+                bool low = pair_matches(0);
+                if (!low && !pair_matches(large - w))
+                    continue;
+                const size_t width = low ? w : large - w;
+                const size_t third = low ? w : width / 2;
+                if ((low || width % 2 == 0) && 2 * third < small &&
+                    3 * third >= large) {
+                    if (third != t)
+                        ++cache->shifted;
+                    t = third;
+                    use_three = true;
                     break;
+                }
+                if (width >= small / 3 && width <= 2 * small / 3) {
+                    if (width != m)
+                        ++cache->shifted;
+                    m = width;
+                    use_three = false;
+                    break;
+                }
             }
         }
-        if ((toom || (adaptive && !cached_split)) &&
-            2 * t < std::min(a.size(), b.size())) {
+        if (use_three) {
             if (cache)
                 ++cache->toom3;
             auto a0 = slice(a, 0, t), a1 = slice(a, t, t),
@@ -365,6 +386,7 @@ template <class Limb, class Wide>
 PyObject *run(PyObject *x, PyObject *y, Wide base, unsigned cutoff,
               std::string_view algorithm, CacheBase *holder) {
     using K = Kernel<Limb, Wide>;
+    static_assert(sizeof(Wide) >= 2 * sizeof(Limb));
     using Digits = typename K::Digits;
     auto read = [base](PyObject *object, Digits &out) {
         PyObject *seq =

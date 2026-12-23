@@ -114,8 +114,8 @@ def test_native_adaptive_prior_hits_and_shift() -> None:
     cache = native.create_cache(base, 32, 128)
     low_x, low_y = (101, 202, 303, 404), (505, 606, 707, 808)
     native.multiply(low_x, low_y, base, 2, "adaptive", 32, cache)
-    x = (*low_x, 71, 72, 73, 74, 75, 76)
-    y = (*low_y, 81, 82, 83, 84, 85, 86)
+    x = (*low_x, 71, 72, 73, 74, 75)
+    y = (*low_y, 81, 82, 83, 84, 85)
     actual = native.multiply(x, y, base, 2, "adaptive", 32, cache)
     assert sum(v * base**i for i, v in enumerate(actual)) == (
         sum(v * base**i for i, v in enumerate(x)) * sum(v * base**i for i, v in enumerate(y))
