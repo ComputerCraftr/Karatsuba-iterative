@@ -161,3 +161,97 @@ for the latter. Native profiles require a matching installed native build for
 each of `native64` and `native32`, with forced 32-bit compilation for the latter
 on this host. Run the calibrator from a directory where the intended wheel is
 imported and check the limb width before collecting samples.
+
+## Frozen reference and stream coverage
+
+The conventional reference is `baseline-conventional` at
+`e68601ecd4c97118d8356a7c0eec607c5765bd2f`, the direct parent of Phase 1
+memoization. Its exported iterative and recursive implementations passed 25
+historical tests. Pin the full commit for reproducibility. An annotated tag
+alone cannot enforce remote immutability.
+
+The [stream matrix](../../stream_matrix.py) at `ab8ff54` exercised the unchanged
+`f97c887` kernels. A–D retain the existing generators. E–J name the specific
+extensions used here. The last three columns give median execution hits for
+Python iterative at cutoff 128. A hit on a root counts once.
+
+| Case | Input relationship | Fresh | Primed | Stream |
+|---|---|---:|---:|---:|
+| A | Independent random, unrelated priming | 0 | 0 | 0 |
+| B | Repeated pair | 0 | 12 | 11 |
+| C | One repeated operand | 0 | 0 | 0 |
+| D | Shared low half | 0 | 12 | 11 |
+| E | Shared high 1,376 bits | 0 | 12 | 11 |
+| F | Shared interior at offset 1,280 | 0 | 0 | 0 |
+| G | Use each previous product as a new operand | 0 | 12 | 0 |
+| H | Pool of three frequently reused low blocks | 0 | 12 | 9 |
+| I | Replace all three hot blocks halfway through | 0 | 9 | 6 |
+| J | Common known factor, opaque integer API | 0 | 0 | 0 |
+
+Fresh starts empty per call. Primed executes each case's seed calls outside
+timing and retains subsequent writes. Stream starts empty once per case.
+G's primed hits are the producer roots. Passing the resulting integer onward
+gave no automatic reuse. J primes the common square without exposing a factor
+graph. F does not invoke the separate interior planner.
+
+The table below gives median summed public-call milliseconds across 132
+calls per trial, alternating signed operand order. Each case used 12 pairs
+except G with 24 calls. Seeds 17001–17003 ran twice each, rotating and
+reversing mode order. Sessions and checks were outside timing. The engines
+ran serially, so these totals describe the workload mix and cannot establish
+small cross-engine differences.
+
+| Engine | Cutoff | Fresh ms | Primed ms | Stream ms | Peak observed bytes |
+|---|---:|---:|---:|---:|---:|
+| Iterative | 128 | 38.99 | 40.46 | 43.01 | 363,552 |
+| Recursive | 128 | 30.55 | 33.29 | 35.43 | 363,552 |
+| Native 64 | 128 | 5.29 | 4.54 | 4.59 | 84,656 |
+| Native 32 | 128 | 4.55 | 4.30 | 4.36 | 99,156 |
+| Iterative | 1,024 | 7.03 | 10.63 | 11.32 | 117,000 |
+| Recursive | 1,024 | 6.47 | 9.93 | 10.75 | 117,000 |
+| Native 64 | 1,024 | 1.66 | 2.00 | 2.06 | 108,976 |
+| Native 32 | 1,024 | 2.21 | 2.53 | 2.60 | 107,248 |
+
+An independent replay sampled storage at call boundaries. Python sums
+`sys.getsizeof` once per reachable table, key, entry and distinct integer
+identity, including shared integer objects. Native counts retained and pinned
+limb bytes. Neither measures peak process memory or allocator fragmentation.
+Python used unbounded caches with floors 256 and 768. Native used 256 entries,
+8 MiB and floor 256. Rows include the SHA-256 of the corresponding original
+engine/cutoff profile and use its settings. No measured price was substituted
+into production dispatch. Both installed native wheels used the Windows
+portability source revision `b0f8426` built on Linux with GCC, including a
+separate forced-32 build.
+
+## Observed yield versus accepted plans
+
+[Benchmark-only controller](../../yield_breaker.py) at `7f4b526` compares
+matched 20% planner budgets on independent immutable snapshots. Both arms
+skip four calls after two losses and retry. Each fixture has a fresh bucket.
+One arm accepts the planner decision as success. The other credits measured
+kernel prices only for actual execution hits following an accepted plan.
+Credit must exceed the larger of elapsed planning time and the measured probe
+price times the number of planning peeks. This is a modeled saving on
+observed hits. Only the separately timed control tests the wall-time claim.
+
+| Four-product case at cutoff 128 | Search off | Acceptance | Execution yield |
+|---|---:|---:|---:|
+| Warm, median ms per 12 calls | 32.32 | 5.25 | 5.14 |
+| Replay forcing execution misses, median ms | 31.46 | 73.48 | 45.65 |
+| Warm execution hits across six trials | 0 | 288 | 288 |
+| Replay planning peeks across six trials | 0 | 2,376 | 792 |
+
+On the smaller four-product replay at cutoff 16 the same comparison gave
+14.97, 21.94 and 17.22 ms. Search still lost to bypass on replay. The
+central warm fixture produced no accepted plans and took 0.97, 1.00 and
+1.00 ms. Keep this control outside production. The remaining regression
+test is a changing live cache with ordinary eviction and recovery after
+a losing interval. Forced replay alone cannot establish that crossover.
+
+Run `python -m benchmarks.stream_matrix "$out/profiles/$engine-$cutoff.json"`
+for each backend and cutoff above, redirecting stdout to an external CSV.
+For native runs use the matching installed wheel first on the import path,
+followed by the checkout for benchmark sources. The driver rejects mismatched
+limb widths. Run `python -m benchmarks.yield_breaker "$out/profiles"` once
+with the iterative 16 and 128 profiles. The new receipts are in the external
+`stream-f97c887` archive with a checksum manifest.
