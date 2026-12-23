@@ -351,6 +351,11 @@ static PyObject *verify_impl(PyObject *, PyObject *args) {
             return nullptr;
         }
         PyObject *magnitude = PyNumber_Absolute(base);
+        if (!magnitude) {
+            Py_DECREF(item);
+            Py_DECREF(seq);
+            return nullptr;
+        }
         PyObject *amount = PyLong_FromSize_t(trailing);
         PyObject *odd = amount ? PyNumber_Rshift(magnitude, amount) : nullptr;
         Py_XDECREF(amount);
