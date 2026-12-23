@@ -1,6 +1,5 @@
 // Arithmetic-only comparison of prepared native operands with installed libraries.
-// Build: c++ -std=c++20 -O3 -I. -DKARATSUBA_BENCH_GMP benchmarks/native_libs.cpp -lgmp -o /tmp/native_libs
-// Run serially: flock /tmp/karatsuba-benchmark.lock /tmp/native_libs > /tmp/native_libs.csv
+// Build with C++20, pthreads and optional KARATSUBA_BENCH_GMP and -lgmp.
 #include "native/bridge.hpp"
 #include <boost/multiprecision/cpp_int.hpp>
 #ifdef KARATSUBA_BENCH_GMP
@@ -49,8 +48,11 @@ static std::vector<Case> cases(std::size_t count, std::uint64_t seed) {
         prefix[i] = rng(); suffix[count - 1 - i] = rng();
         interior[count / 2 + i] = rng();
     }
-    return {{"dense", a, b}, {"sparse", sparse_a, sparse_b}, {"repeating", repeat_a, repeat_b},
-            {"fixed-operand", a, prefix}, {"shared-prefix", a, prefix},
+    auto independent = random_words(rng, count);
+    auto independent2 = random_words(rng, count);
+    auto independent3 = random_words(rng, count);
+    return {{"fixed-batch-1", a, independent}, {"fixed-batch-2", a, independent2}, {"fixed-batch-3", a, independent3}, {"dense", a, b}, {"sparse", sparse_a, sparse_b}, {"repeating", repeat_a, repeat_b},
+            {"shared-prefix", a, prefix},
             {"shared-suffix", a, suffix}, {"shared-interior", a, interior}};
 }
 
@@ -65,6 +67,11 @@ int main(int argc, char** argv) {
     const int rounds = argc > 2 ? std::stoi(argv[2]) : 7;
     if (bits < 256 || bits % 64 || rounds < 1) return 2;
     auto dataset = cases(bits / 64, 0x31415926);
+    Engine batch(256, 256, 1024, 64);
+    Words batch_seed = dataset.front().y;
+    batch_seed.back() ^= Limb(1) << 62;
+    (void)batch.run(dataset.front().x, batch_seed, "adaptive");
+    batch.admission = "ReadOnly";
     std::cout << "case,engine,bits,round,ns,checksum\n";
     for (const auto& item : dataset) {
         // Conversion is excluded from every timed interval.
@@ -76,14 +83,14 @@ int main(int argc, char** argv) {
         auto seed = warm.run(seed_x, item.y, "adaptive");
         (void)seed;
         warm.admission = "ReadOnly";
-        auto worker = warm.frozen_worker();
-        auto worker2 = warm.frozen_worker();
+        auto worker = item.name.starts_with("fixed-batch") ? batch.frozen_worker() : warm.frozen_worker();
+        auto worker2 = item.name.starts_with("fixed-batch") ? batch.frozen_worker() : warm.frozen_worker();
         Words thread_result1, thread_result2;
         std::thread thread1([&] { thread_result1 = worker.run(item.x, item.y, "adaptive"); });
         std::thread thread2([&] { thread_result2 = worker2.run(item.x, item.y, "adaptive"); });
         thread1.join(); thread2.join();
         if (boost_integer(thread_result1) != bx * by || boost_integer(thread_result2) != bx * by) return 7;
-        worker = warm.frozen_worker();
+        worker = item.name.starts_with("fixed-batch") ? batch.frozen_worker() : warm.frozen_worker();
 #ifdef KARATSUBA_BENCH_GMP
         mpz_t gx, gy, gz;
         mpz_inits(gx, gy, gz, nullptr);
@@ -93,22 +100,46 @@ int main(int argc, char** argv) {
         for (int round = 0; round < rounds; ++round) {
             Words result;
             cpp_int boost_result;
-            std::uint64_t ns = measure([&] { result = cold.run(item.x, item.y, "adaptive"); });
-            auto check = result.empty() ? 0 : result[0];
-            if (boost_integer(result) != bx * by) return 3;
-            std::cout << item.name << ",native-cold," << bits << ',' << round << ',' << ns << ',' << check << '\n';
-            ns = measure([&] { result = worker.run(item.x, item.y, "adaptive"); });
-            check = result.empty() ? 0 : result[0];
-            if (boost_integer(result) != bx * by) return 4;
-            std::cout << item.name << ",native-frozen," << bits << ',' << round << ',' << ns << ',' << check << '\n';
-            ns = measure([&] { boost_result = bx * by; });
-            if (boost_result != boost_integer(result)) return 5;
-            std::cout << item.name << ",boost," << bits << ',' << round << ',' << ns << ',' << check << '\n';
+            const auto expected = bx * by;
 #ifdef KARATSUBA_BENCH_GMP
-            ns = measure([&] { mpz_mul(gz, gx, gy); });
-            if (mpz_get_ui(gz) != static_cast<unsigned long>(check)) return 6;
-            std::cout << item.name << ",gmp," << bits << ',' << round << ',' << ns << ',' << check << '\n';
+            constexpr int arms = 6;
+#else
+            constexpr int arms = 4;
 #endif
+            for (int step = 0; step < arms; ++step) {
+                int arm = (step + round) % arms;
+                std::uint64_t ns = 0;
+                const char* name = "";
+                if (arm == 0) {
+                    name = "native-cold";
+                    ns = measure([&] { result = cold.run(item.x, item.y, "adaptive"); });
+                    if (boost_integer(result) != expected) return 3;
+                } else if (arm == 1) {
+                    name = "native-frozen";
+                    ns = measure([&] { result = worker.run(item.x, item.y, "adaptive"); });
+                    if (boost_integer(result) != expected) return 4;
+                } else if (arm == 2) {
+                    name = "boost-prepared";
+                    ns = measure([&] { boost_result = bx * by; });
+                    if (boost_result != expected) return 5;
+                } else if (arm == 3) {
+                    name = "boost-conversion-arithmetic";
+                    ns = measure([&] { auto x = boost_integer(item.x); auto y = boost_integer(item.y); boost_result = x * y; });
+                    if (boost_result != expected) return 5;
+                }
+#ifdef KARATSUBA_BENCH_GMP
+                else if (arm == 4) {
+                    name = "gmp-prepared";
+                    ns = measure([&] { mpz_mul(gz, gx, gy); });
+                    if (mpz_get_ui(gz) != static_cast<unsigned long>(item.x[0] * item.y[0])) return 6;
+                } else {
+                    name = "gmp-conversion-arithmetic";
+                    ns = measure([&] { mpz_import(gx, item.x.size(), -1, sizeof(Limb), 0, 0, item.x.data()); mpz_import(gy, item.y.size(), -1, sizeof(Limb), 0, 0, item.y.data()); mpz_mul(gz, gx, gy); });
+                    if (mpz_get_ui(gz) != static_cast<unsigned long>(item.x[0] * item.y[0])) return 6;
+                }
+#endif
+                std::cout << item.name << ',' << name << ',' << bits << ',' << round << ',' << ns << ',' << item.x[0] * item.y[0] << '\n';
+            }
         }
 #ifdef KARATSUBA_BENCH_GMP
         mpz_clears(gx, gy, gz, nullptr);
