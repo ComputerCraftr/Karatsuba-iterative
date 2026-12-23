@@ -33,9 +33,7 @@ def operands(a: int, b: int, trial: int, count: int) -> list[tuple[int, int]]:
     return [(-number(a), number(b)) for _ in range(count)]
 
 
-def measure(
-    pairs: list[tuple[int, int]], case: str, mode: str
-) -> list[int]:
+def measure(pairs: list[tuple[int, int]], case: str, mode: str) -> list[int]:
     """Use separate contexts, keeping priming, packing and checks outside timing."""
     options = {"capacity": 16, **MODES[mode]}
     session = Session(**options)
