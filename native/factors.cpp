@@ -61,7 +61,7 @@ static PyObject *product_impl(PyObject *, PyObject *args) {
     PyErr_SetString(PyExc_ValueError, "unknown product strategy");
     return nullptr;
   }
-  PyObject *seq = PySequence_Fast(iterable, "factors must be iterable");
+  PyObject *seq = PySequence_Tuple(iterable);
   if (!seq)
     return nullptr;
   if (packed) {
@@ -138,12 +138,10 @@ static PyObject *product_impl(PyObject *, PyObject *args) {
       return nullptr;
     }
     Py_DECREF(seq);
-    PyObject *callargs = Py_BuildValue("Os", chunks, "weighted");
+    PyObject *result = balanced_product(PySequence_Fast_ITEMS(chunks), 0,
+                                        PyList_GET_SIZE(chunks));
     Py_DECREF(chunks);
-    if (!callargs)
-      return nullptr;
-    PyObject *result = product_impl(nullptr, callargs);
-    Py_DECREF(callargs);
+
     return result;
   }
   if (balanced) {
@@ -159,7 +157,17 @@ static PyObject *product_impl(PyObject *, PyObject *args) {
     Py_DECREF(seq);
     return result;
   }
-  std::priority_queue<Entry, std::vector<Entry>, Larger> heap;
+  // Reserve before acquiring any heap references. Every merge removes two
+  // entries before appending one, so all subsequent pushes are allocation-free.
+  std::vector<Entry> storage;
+  try {
+    storage.reserve(PyTuple_GET_SIZE(seq));
+  } catch (...) {
+    Py_DECREF(seq);
+    throw;
+  }
+  std::priority_queue<Entry, std::vector<Entry>, Larger> heap(
+      Larger{}, std::move(storage));
   size_t order = 0;
   auto cleanup = [&]() {
     while (!heap.empty()) {
@@ -182,7 +190,7 @@ static PyObject *product_impl(PyObject *, PyObject *args) {
       return nullptr;
     }
     Py_INCREF(x);
-    heap.push({x, balanced ? 0 : width, order++});
+    heap.push({x, width, order++});
   }
   Py_DECREF(seq);
   if (heap.empty())
@@ -211,8 +219,7 @@ static PyObject *product_impl(PyObject *, PyObject *args) {
       }
       return nullptr;
     }
-    heap.push(
-        {value, balanced ? std::max(a.bits, b.bits) + 1 : width, order++});
+    heap.push({value, width, order++});
   }
   return heap.top().value;
 }
@@ -224,7 +231,7 @@ static PyObject *verify_impl(PyObject *, PyObject *args) {
     PyErr_SetString(PyExc_TypeError, "target must be integer");
     return nullptr;
   }
-  PyObject *seq = PySequence_Fast(pairs, "factors must be iterable");
+  PyObject *seq = PySequence_Tuple(pairs);
   if (!seq)
     return nullptr;
   PyObject *snapshot = PyList_New(PySequence_Fast_GET_SIZE(seq));

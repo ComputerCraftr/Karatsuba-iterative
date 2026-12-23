@@ -114,4 +114,4 @@ def verify_factorization(  # noqa: C901, PLR0911, PLR0912
         residue = (residue * pow(base, exponent, 1 << 64)) & ((1 << 64) - 1)
     if residue != n % (1 << 64):
         return False
-    return product(pow(base, exponent) for base, exponent in terms) == n
+    return product(pow(base, exponent) for base, exponent in odd) == target >> twos
