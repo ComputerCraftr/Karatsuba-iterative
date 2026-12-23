@@ -206,7 +206,7 @@ template <class Limb, class Wide> struct Kernel {
                        std::equal(key.begin(), key.end(), x.begin() + off);
             };
             const auto count = cache->entries.size();
-            for (size_t i = 0; i < std::min<size_t>(count, 8); ++i) {
+            for (size_t i = 0; i < count; ++i) {
                 const auto &e = cache->entries[count - 1 - i];
                 auto w = std::max(e.a.size(), e.b.size());
                 if (w > large || !w)

@@ -56,3 +56,18 @@ def test_native_cached_upper_complement() -> None:
     assert unpack(result, 10) == unpack(x, 10) * unpack(y, 10)
     assert ext.stats(cache)["prior_hits"] == 1
     assert ext.stats(cache)["shifted"] == 1
+
+
+def test_early_toom_child_remains_discoverable() -> None:
+    ext = pytest.importorskip("karatsuba._radix")
+    base = 10**9
+    cache = ext.create_cache(base, 32, 128)
+    rng = random.Random(17001)
+    x, y = (rng.randrange(base**35, base**36) for _ in range(2))
+    a, b = (rng.randrange(base**17, base**18) * base**12 + v % base**12 for v in (x, y))
+    ext.multiply(pack(x, 10), pack(y, 10), base, 12, "adaptive", 32, cache)
+    assert ext.stats(cache)["entries"] > 8
+    result = ext.multiply(pack(b, 10), pack(a, 10), base, 12, "adaptive", 32, cache)
+    assert unpack(result, 10) == a * b
+    assert ext.stats(cache)["prior_hits"] >= 1
+    assert ext.stats(cache)["shifted"] >= 1
