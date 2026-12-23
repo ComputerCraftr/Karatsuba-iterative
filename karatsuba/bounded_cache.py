@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 import sys
 from collections import OrderedDict
+from dataclasses import dataclass
 from itertools import islice
 from typing import TYPE_CHECKING
 
@@ -46,6 +47,16 @@ def conservative_entry_bytes(x: int, y: int, product: int, work: int) -> int:
     )
 
 
+@dataclass(slots=True)
+class _Policy:
+    key: Key
+    charge: int
+    estimate: float
+    epoch: int
+    frequency: float = 1.0
+    protected: bool = False
+
+
 class BoundedMemoCache(MemoCache):
     """Bound estimated retained entry bytes using a caller-calibrated runtime model.
 
@@ -81,12 +92,10 @@ class BoundedMemoCache(MemoCache):
         self.max_operand_bits = max_operand_bits
         self.estimator = estimator
         self.protected_bytes_limit = int(max_bytes * protected_fraction)
-        self._probation: OrderedDict[Key, None] = OrderedDict()
-        self._protected: OrderedDict[Key, None] = OrderedDict()
-        self._estimates: dict[Key, float] = {}
-        self._charges: dict[Key, int] = {}
+        # Only index live entries after MemoCache has checked full operand equality.
+        self._probation: OrderedDict[int, _Policy] = OrderedDict()
+        self._protected: OrderedDict[int, _Policy] = OrderedDict()
         self._charged_bytes = 0
-        self._frequency: dict[Key, tuple[float, int]] = {}
         self._policy_epoch = 0
         self._protected_total = 0
         self.evictions = 0
@@ -101,51 +110,65 @@ class BoundedMemoCache(MemoCache):
         """Return the conservative charge for entries currently owned by the cache."""
         return self._charged_bytes
 
+    def __setstate__(self, state: dict[str, object]) -> None:
+        """Rebuild entry identities when restoring a copied or serialized cache."""
+        self.__dict__.update(state)
+        for tier in (self._protected, self._probation):
+            records = tuple(tier.values())
+            tier.clear()
+            tier.update((id(self._entries[item.key]), item) for item in records)
+
     def _demote_excess(self) -> None:
-        while self._protected and self._protected_total > self.protected_bytes_limit:
-            key, _ = self._protected.popitem(last=False)
-            self._protected_total -= self._charges[key]
-            self._probation[key] = None
+        while self._protected_total > self.protected_bytes_limit:
+            identity, item = self._protected.popitem(last=False)
+            self._protected_total -= item.charge
+            item.protected = False
+            self._probation[identity] = item
 
-    def _frequency_now(self, key: Key) -> float:
-        frequency, epoch = self._frequency[key]
-        # Give new entries a full turnover to show reuse. Previously hot
-        # entries age on each admission so a new working set can displace them.
-        period = 1 if key in self._protected else max(1, len(self))
-        return frequency * math.pow(0.8, (self._policy_epoch - epoch) / period)
+    def _frequency_now(self, item: _Policy) -> float:
+        if item.epoch == self._policy_epoch:
+            return item.frequency
+        # Previously hot entries age on every admission, new ones over a turnover.
+        period = 1 if item.protected else max(1, len(self))
+        return item.frequency * math.pow(0.8, (self._policy_epoch - item.epoch) / period)
 
-    def _score(self, key: Key) -> float:
-        return self._estimates[key] * self._frequency_now(key) / self._charges[key]
+    def _score(self, item: _Policy) -> float:
+        return item.estimate * self._frequency_now(item) / item.charge
 
     def _evict_to_budget(self) -> None:
-        # Sample at most eight candidates per tier for each eviction.
         while self.charged_bytes > self.max_bytes:
-            if not self._probation:
-                key, _ = self._protected.popitem(last=False)
-                self._protected_total -= self._charges[key]
-                self._probation[key] = None
-            # Include newcomers in the sample, so cheap children can be
-            # rejected instead of displacing a more expensive retained root.
-            candidates = (*islice(self._probation, 4), *islice(reversed(self._probation), 4))
-            key = min(candidates, key=self._score)
+            # Every admission starts on probation. Sample both ends to let a
+            # cheap newcomer lose to older expensive entries.
+            probation = self._probation.values()
+            candidates = (*islice(probation, 4), *islice(reversed(probation), 4))
+            victim = min(candidates, key=self._score)
             if self._protected:
-                weak = min(islice(self._protected, 8), key=self._score)
-                if self._score(weak) < self._score(key):
-                    key = weak
-            self.discard(*key)
+                weak = min(islice(self._protected.values(), 8), key=self._score)
+                if self._score(weak) < self._score(victim):
+                    victim = weak
+            self.discard(*victim.key)
             self.evictions += 1
 
     def get(self, x: int, y: int, *, is_plan_probe: bool = False) -> MemoEntry | None:
-        """Promote execution hits only, leaving planner probes policy-neutral."""
+        """Promote only execution hits and avoid rehashing operands on a hit."""
         entry = super().get(x, y, is_plan_probe=is_plan_probe)
-        if entry is not None and not is_plan_probe:
-            key = canonical_pair(abs(x), abs(y))
-            self._frequency[key] = (self._frequency_now(key) + 1.0, self._policy_epoch)
-            self._probation.pop(key, None)
-            if key not in self._protected:
-                self._protected_total += self._charges[key]
-            self._protected[key] = None
-            self._protected.move_to_end(key)
+        if entry is None or is_plan_probe:
+            return entry
+        identity = id(entry)
+        item = self._protected.get(identity)
+        if item is not None:
+            self._protected.move_to_end(identity)
+            if item.epoch == self._policy_epoch:
+                item.frequency += 1.0
+                return entry
+        else:
+            item = self._probation.pop(identity)
+        item.frequency = self._frequency_now(item) + 1.0
+        item.epoch = self._policy_epoch
+        if not item.protected:
+            item.protected = True
+            self._protected[identity] = item
+            self._protected_total += item.charge
             self._demote_excess()
         return entry
 
@@ -171,35 +194,31 @@ class BoundedMemoCache(MemoCache):
             raise ValueError(message)
         self._policy_epoch += 1
         entry = super().insert(ax, ay, product, recompute_work)
-        self._probation[key] = None
-        self._charges[key] = charge
+        self._probation[id(entry)] = _Policy(key, charge, estimate, self._policy_epoch)
         self._charged_bytes += charge
-        self._frequency[key] = (1.0, self._policy_epoch)
-        self._estimates[key] = estimate
         self._evict_to_budget()
         return entry
 
     def discard(self, x: int, y: int) -> None:
         """Remove an entry and all associated bounded policy metadata."""
         key = canonical_pair(abs(x), abs(y))
-        if key in self._protected:
-            self._protected_total -= self._charges[key]
-        self._charged_bytes -= self._charges.pop(key, 0)
+        entry = self._entries.get(key)
+        if entry is None:
+            return
+        item = self._protected.pop(id(entry), None)
+        if item is None:
+            item = self._probation.pop(id(entry))
+        else:
+            self._protected_total -= item.charge
+        self._charged_bytes -= item.charge
         super().discard(x, y)
-        self._probation.pop(key, None)
-        self._protected.pop(key, None)
-        self._estimates.pop(key, None)
-        self._frequency.pop(key, None)
 
     def clear_entries(self) -> None:
         """Discard all entries and policy metadata without resetting metrics."""
         super().clear_entries()
         self._probation.clear()
         self._protected.clear()
-        self._charges.clear()
         self._charged_bytes = 0
-        self._estimates.clear()
-        self._frequency.clear()
         self._policy_epoch = 0
         self._protected_total = 0
 

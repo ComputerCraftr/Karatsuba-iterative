@@ -1,6 +1,7 @@
 """Exercise bounded admission, policy isolation and cache invariants."""
 
 import math
+from copy import deepcopy
 
 import pytest
 
@@ -138,3 +139,29 @@ def test_phase4_work_survives_skipped_child_writes() -> None:
     assert entry.recompute_work == 4
     assert len(cache) == 1
     assert cache.exec_probes == 4
+
+
+def test_copied_cache_reindexes_live_entries() -> None:
+    """Restored entries must own independent promotion and eviction records."""
+    cache = BoundedMemoCache(max_bytes=2 * ONE_ENTRY, estimator=estimate, min_cache_bits=0)
+    for x in (11, 17):
+        cache.insert(x, 13, x * 13, 1)
+    original = cache.get(-13, 11)
+    assert original is not None
+    copied = deepcopy(cache)
+    restored = copied.get(11, 13)
+    assert restored is not None
+    assert restored is not original
+    assert original.exec_hits == 1
+    for x in range(19, 119):
+        copied.insert(x, 13, x * 13, 1)
+        copied.get(-13, x)
+        assert copied.charged_bytes <= copied.max_bytes
+    copied.clear_entries()
+    assert copied.charged_bytes == 0
+    assert cache.peek(13, 11) is original
+    cache.enabled = False
+    cache.discard(-13, 11)
+    cache.enabled = True
+    assert cache.charged_bytes == ONE_ENTRY
+    assert cache.peek(11, 13) is None
