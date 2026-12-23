@@ -1,0 +1,22 @@
+Checks: >
+  clang-analyzer-*,
+  bugprone-*,
+  performance-*,
+  misc-include-cleaner,
+  misc-no-recursion,
+  portability-*,
+  readability-*,
+  -bugprone-easily-swappable-parameters,
+  -clang-analyzer-security.VAList,
+  -readability-function-cognitive-complexity,
+  -readability-isolate-declaration,
+  -readability-magic-numbers
+HeaderFilterRegex: '.*'
+SystemHeaders: false
+WarningsAsErrors: '*'
+CheckOptions:
+  readability-identifier-length.MinimumParameterNameLength: '2'
+  readability-identifier-length.MinimumVariableNameLength: '2'
+  readability-identifier-length.IgnoredLoopCounterNames: '^$'
+  readability-identifier-length.IgnoredParameterNames: '^$'
+  readability-identifier-length.IgnoredVariableNames: '^$'
