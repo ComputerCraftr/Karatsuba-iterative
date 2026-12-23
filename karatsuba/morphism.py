@@ -6,8 +6,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, SupportsInt
 
+from karatsuba.packed_dag import prepare
+
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
 
 
 class PackedProduct(Protocol):
@@ -28,10 +30,6 @@ class Summary:
 
     value: int
     length: int
-
-
-type SummaryVisit = Callable[[int, int, SummaryVisit], Summary]
-type ProductVisit = Callable[[int, int, ProductVisit], tuple[int, int, int]]
 
 
 class Morphism:
@@ -66,47 +64,9 @@ class Morphism:
         elif digit not in self.coding:
             raise ValueError(digit)
 
-    def evaluate(self, word: Sequence[int], depth: int, *, modulus: int | None = None) -> Summary:  # noqa: C901
+    def evaluate(self, word: Sequence[int], depth: int, *, modulus: int | None = None) -> Summary:
         """Evaluate the expanded digits exactly or modulo a positive modulus."""
-        if depth < 0:
-            raise ValueError(depth)
-        if modulus is not None and modulus <= 0:
-            raise ValueError(modulus)
-        cache: dict[tuple[int, int], Summary] = {}
-        powers: dict[int, int] = {}
-
-        def shift(length: int) -> int:
-            if length not in powers:
-                powers[length] = pow(self.base, length, modulus) if modulus else self.base**length
-            return powers[length]
-
-        def join(parts: Sequence[Summary]) -> Summary:
-            value, length = 0, 0
-            for part in parts:
-                value = value * shift(part.length) + part.value
-                if modulus is not None:
-                    value %= modulus
-                length += part.length
-            return Summary(value, length)
-
-        def symbol(digit: int, level: int, visit: SummaryVisit) -> Summary:
-            key = digit, level
-            if key not in cache:
-                if level == 0:
-                    encoded = digit if self.coding is None else self.coding[digit]
-                    cache[key] = Summary(encoded if modulus is None else encoded % modulus, 1)
-                else:
-                    cache[key] = join(
-                        [
-                            visit(child, level - 1, visit)
-                            for child in self.rules.get(digit, (digit,))
-                        ]
-                    )
-            return cache[key]
-
-        for digit in word:
-            self._check_digit(digit)
-        return join([symbol(digit, depth, symbol) for digit in word])
+        return self.multiply_scalar(word, depth, 1, modulus=modulus)
 
     def multiply(
         self, left: Sequence[int], right: Sequence[int], depth: int, *, modulus: int | None = None
@@ -117,76 +77,41 @@ class Morphism:
         result = a * b
         return result if modulus is None else result % modulus
 
-    def multiply_scalar(  # noqa: C901
+    def multiply_scalar(
         self,
         word: Sequence[int],
         depth: int,
         scalar: int,
         *,
         modulus: int | None = None,
-        limb_digits: int = 1,
+        limb_digits: int | None = None,
     ) -> Summary:
         """Multiply an expanded word using symbol products and base-b^m limb shifts."""
         if depth < 0:
             raise ValueError(depth)
         if modulus is not None and modulus <= 0:
             raise ValueError(modulus)
-        if limb_digits < 1:
-            raise ValueError(limb_digits)
-        cache: dict[tuple[int, int], tuple[int, int, int]] = {}
-        radix = self.base**limb_digits
+        plan = prepare(
+            self, word, scalar if modulus is None else scalar % modulus, limb_digits=limb_digits
+        )
+        if modulus is None:
+            packed = plan.run(depth)
+            return Summary(int(packed), packed.length)
+        q = modulus
+        layer = [(scalar % q * d % q, 1, self.base % q) for d in plan.coding]
 
-        def shift_limbs(value: int, length: int) -> int:
-            limb_offset, digit_offset = divmod(length, limb_digits)
-            sign = -1 if value < 0 else 1
-            remaining = abs(value)
-            carry = 0
-            limbs = [0] * limb_offset
-            scale = self.base**digit_offset
-            while remaining or carry:
-                remaining, limb = divmod(remaining, radix)
-                carry, digit = divmod(limb * scale + carry, radix)
-                limbs.append(digit)
-            result = 0
-            for limb in reversed(limbs):
-                result = result * radix + limb
-            return sign * result
+        def join(children: Sequence[int]) -> tuple[int, int, int]:
+            value, length, power = 0, 0, 1 % q
+            for child in children:
+                v, n, p = layer[child]
+                value = (value * p + v) % q
+                power = power * p % q
+                length += n
+            return value, length, power
 
-        def join(parts: Sequence[tuple[int, int, int]]) -> tuple[int, int, int]:
-            value, length, factor = 0, 0, 1
-            for child_value, child_length, child_factor in parts:
-                if modulus is None:
-                    value = shift_limbs(value, child_length) + child_value
-                    factor = 0
-                else:
-                    value = (value * child_factor + child_value) % modulus
-                    factor = factor * child_factor % modulus
-                length += child_length
-            return value, length, factor
-
-        def symbol(digit: int, level: int, visit: ProductVisit) -> tuple[int, int, int]:
-            key = digit, level
-            if key not in cache:
-                if level == 0:
-                    encoded = digit if self.coding is None else self.coding[digit]
-                    value = scalar * encoded
-                    cache[key] = (
-                        value if modulus is None else value % modulus,
-                        1,
-                        self.base if modulus is None else self.base % modulus,
-                    )
-                else:
-                    cache[key] = join(
-                        [
-                            visit(child, level - 1, visit)
-                            for child in self.rules.get(digit, (digit,))
-                        ]
-                    )
-            return cache[key]
-
-        for digit in word:
-            self._check_digit(digit)
-        value, length, _ = join([symbol(digit, depth, symbol) for digit in word])
+        for _ in range(depth):
+            layer = [join(rule) for rule in plan.rules]
+        value, length, _ = join(plan.seed)
         return Summary(value, length)
 
     def packed_multiply(

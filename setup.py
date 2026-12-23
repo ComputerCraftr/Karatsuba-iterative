@@ -17,12 +17,18 @@ setup(
     if os.environ.get("KARATSUBA_PURE") == "1"
     else [
         Extension(
-            "karatsuba._native",
-            ["native/module.cpp"],
+            f"karatsuba._{name}",
+            [f"native/{source}.cpp"],
             language="c++",
             extra_compile_args=compile_args,
             define_macros=[("NOMINMAX", "1")],
             optional=os.environ.get("KARATSUBA_REQUIRE_NATIVE") != "1",
-        ),
+        )
+        for name, source in (
+            ("native", "module"),
+            ("radix", "radix"),
+            ("factors", "factors"),
+            ("dag", "dag"),
+        )
     ],
 )

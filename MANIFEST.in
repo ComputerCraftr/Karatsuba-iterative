@@ -1,2 +1,2 @@
 include native/*.hpp
-include native/module.cpp
+include native/*.cpp
