@@ -33,6 +33,9 @@ class PackedResult:
 
     def __int__(self) -> int:
         """Convert a packed result with a balanced tree at the output boundary."""
+        if _dag is not None and self.packed_base == 1 << 31:
+            value = int(_dag.unpack31(self.limbs))
+            return -value if self.negative else value
         layer = list(self.limbs)
         power = self.packed_base
         while len(layer) > 1:
@@ -119,6 +122,23 @@ class Prepared:
         return PackedResult(result, length, self.base**self.size, self.negative and bool(result))
 
 
+def _encode(magnitude: int, base: int) -> Word:
+    if _dag is not None and base == 1 << 31:
+        return tuple(_dag.pack31(magnitude))
+    # Split by successively squared powers only at the integer input boundary.
+    powers = []
+    power = base
+    while magnitude >= power:
+        powers.append(power)
+        power *= power
+    layer = [magnitude]
+    for power in reversed(powers):
+        layer = [part for x in layer for part in reversed(divmod(x, power))]
+    while layer and not layer[-1]:
+        layer.pop()
+    return tuple(layer)
+
+
 def prepare(
     morphism: Morphism, word: Sequence[int], scalar: int, *, limb_digits: int | None = None
 ) -> Prepared:
@@ -150,11 +170,7 @@ def prepare(
                 ids[child] = len(symbols)
                 symbols.append(child)
         rules.append(tuple(ids[c] for c in children))
-    limbs = []
-    magnitude = abs(scalar)
-    while magnitude:
-        magnitude, limb = divmod(magnitude, packed)
-        limbs.append(limb)
+    limbs = _encode(abs(scalar), packed)
     return Prepared(
         base,
         size,
