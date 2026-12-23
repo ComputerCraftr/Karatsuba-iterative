@@ -26,24 +26,6 @@ template <class Limb> void trim(Words<Limb> &a) {
   while (!a.empty() && a.back() == 0)
     a.pop_back();
 }
-template <class Limb>
-Words<Limb> add(std::span<const Limb> a, std::span<const Limb> b) {
-  constexpr auto bits = sizeof(Limb) * 8;
-  Words<Limb> result(std::max(a.size(), b.size()) + 1);
-  Wide<Limb> carry = 0;
-  for (std::size_t i = 0; i + 1 < result.size(); ++i) {
-    Wide<Limb> sum = carry;
-    if (i < a.size())
-      sum += a[i];
-    if (i < b.size())
-      sum += b[i];
-    result[i] = Limb(sum);
-    carry = sum >> bits;
-  }
-  result.back() = Limb(carry);
-  trim(result);
-  return result;
-}
 template <class Limb> void subtract(Words<Limb> &a, std::span<const Limb> b) {
   if (b.size() > a.size())
     throw std::logic_error("negative difference");

@@ -111,6 +111,13 @@ def test_non_aligned_child_only_hit(bits: int) -> None:
 
     a, c = pair()
     b, d = pair()
+    # Probe the precise key in an independent replay, keeping the measured
+    # two-call path free of any intervening reads or writes.
+    replay = native.Session(bits=bits, floor=1024)
+    assert replay.multiply(-a, b) == -a * b
+    u, v = a >> 16384, b >> 16384
+    assert replay.multiply(v, -u) == -u * v
+    assert replay.stats()["root_hits"] == replay.stats()["prior_hits"] == 1
     for split in ("AdaptiveMask", "ExactOnly"):
         cache = native.Session(bits=bits, split=split, floor=1024)
         assert cache.multiply(-a, b) == -a * b
