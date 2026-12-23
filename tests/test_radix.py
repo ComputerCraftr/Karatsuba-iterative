@@ -64,3 +64,19 @@ def test_native_packed_64(radix: int, algorithm: str) -> None:
                 pytest.skip("compiler has no 128-bit integer support")
             raise
         assert unpack(result, radix, 64) == left * right
+
+
+@pytest.mark.parametrize("bits", [32, 64])
+@pytest.mark.parametrize("algorithm", ["schoolbook", "karatsuba", "toom3"])
+def test_native_full_carry_chains(bits: int, algorithm: str) -> None:
+    native = pytest.importorskip("karatsuba._radix")
+    base = (1 << bits) - 1
+    limbs = (base - 1,) * 15
+    try:
+        result = native.multiply(limbs, limbs, base, 2, algorithm, bits)
+    except ValueError as exc:
+        if bits == 64 and "require 128-bit" in str(exc):
+            pytest.skip("compiler has no 128-bit integer support")
+        raise
+    value = sum(limb * base**i for i, limb in enumerate(limbs))
+    assert sum(limb * base**i for i, limb in enumerate(result)) == value * value
