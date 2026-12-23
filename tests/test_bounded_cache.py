@@ -108,3 +108,19 @@ def test_no_work_based_eviction_priority() -> None:
     cache.insert(23, 29, 667, 1)
     assert cache.peek(11, 13) is None
     assert cache.peek(23, 29) is not None
+
+
+def test_hot_set_can_displace_a_previously_protected_group() -> None:
+    cache = BoundedMemoCache(
+        max_bytes=22 * ONE_ENTRY, estimator=lambda _a, _b: 100, min_cache_bits=0
+    )
+    for start in (10, 60):
+        hits = 0
+        for _ in range(4):
+            for x in range(start, start + 16):
+                if cache.get(x, x + 1) is None:
+                    cache.insert(x, x + 1, x * (x + 1), 1)
+                else:
+                    hits += 1
+                assert cache.charged_bytes <= cache.max_bytes
+        assert hits == 48

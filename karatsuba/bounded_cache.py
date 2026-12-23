@@ -29,7 +29,7 @@ _KEY_OBJECT_BYTES = sys.getsizeof((0, 0))
 def _int_bytes(value: int) -> int:
     return (
         _INT_BASE_BYTES
-        + ((abs(value).bit_length() + _INT_DIGIT_BITS - 1) // _INT_DIGIT_BITS) * _INT_DIGIT_BYTES
+        + ((value.bit_length() + _INT_DIGIT_BITS - 1) // _INT_DIGIT_BITS) * _INT_DIGIT_BYTES
     )
 
 
@@ -69,7 +69,7 @@ class BoundedMemoCache(MemoCache):
         enabled: bool = True,
     ) -> None:
         """Configure bounded admission and a protected byte share."""
-        if max_bytes < 0 or min_work < 0 or max_operand_bits < 0:
+        if any(type(n) is not int or n < 0 for n in (max_bytes, min_work, max_operand_bits)):
             message = "limits must be nonnegative"
             raise ValueError(message)
         if not 0.0 <= protected_fraction <= 1.0:
@@ -109,26 +109,29 @@ class BoundedMemoCache(MemoCache):
 
     def _frequency_now(self, key: Key) -> float:
         frequency, epoch = self._frequency[key]
-        return frequency * (0.8 ** (self._policy_epoch - epoch))
+        # Give new entries a full turnover to show reuse. Previously hot
+        # entries age on each admission so a new working set can displace them.
+        period = 1 if key in self._protected else max(1, len(self))
+        return frequency * math.pow(0.8, (self._policy_epoch - epoch) / period)
 
     def _score(self, key: Key) -> float:
         return self._estimates[key] * self._frequency_now(key) / self._charges[key]
 
     def _evict_to_budget(self) -> None:
-        # A bounded oldest-entry sample keeps policy work independent of cache size.
+        # Sample at most eight candidates per tier for each eviction.
         while self.charged_bytes > self.max_bytes:
             if not self._probation:
                 key, _ = self._protected.popitem(last=False)
                 self._protected_total -= self._charges[key]
                 self._probation[key] = None
+            # Include newcomers in the sample, so cheap children can be
+            # rejected instead of displacing a more expensive retained root.
+            candidates = (*islice(self._probation, 4), *islice(reversed(self._probation), 4))
+            key = min(candidates, key=self._score)
             if self._protected:
                 weak = min(islice(self._protected, 8), key=self._score)
-                strong = max(islice(self._probation, 8), key=self._score)
-                if self._score(strong) > self._score(weak):
-                    self._protected.pop(weak)
-                    self._protected_total -= self._charges[weak]
-                    self._probation[weak] = None
-            key = min(islice(self._probation, 8), key=self._score)
+                if self._score(weak) < self._score(key):
+                    key = weak
             self.discard(*key)
             self.evictions += 1
 
@@ -147,7 +150,7 @@ class BoundedMemoCache(MemoCache):
         return entry
 
     def insert(self, x: int, y: int, product: int, recompute_work: int) -> MemoEntry:
-        """Admit eligible entries and evict the lowest-value probationary entries."""
+        """Admit eligible entries and evict low-value entries from a bounded sample."""
         ax, ay = abs(x), abs(y)
         key = canonical_pair(ax, ay)
         if self.peek(ax, ay) is not None or not self.enabled:
