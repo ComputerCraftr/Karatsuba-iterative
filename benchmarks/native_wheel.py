@@ -387,16 +387,20 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915
                         }
                     )
     command = ["python", "benchmarks/native_wheel.py", *sys.argv[1:]]
-    command[command.index("--output") + 1] = path.name
+    for index, argument in enumerate(command):
+        if argument == "--output":
+            command[index + 1] = path.name
+        elif argument.startswith("--output="):
+            command[index] = "--output=" + path.name
     path.write_text(
         json.dumps(
             {
                 "revision": args.revision,
                 "python": sys.version,
                 "platform": platform.platform(),
-                "package_file": str(karatsuba.__file__),
-                "native_file": str(native.__file__),
-                "extension_file": str(extension.__file__),
+                "package_file": Path(karatsuba.__file__).name,
+                "native_file": Path(native.__file__).name,
+                "extension_file": Path(extension.__file__).name,
                 "max_fixed_bits": args.max_fixed_bits,
                 "command": command,
                 "rows": rows,
