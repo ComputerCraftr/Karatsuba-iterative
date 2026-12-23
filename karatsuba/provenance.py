@@ -18,14 +18,24 @@ class Node:
 class Provenance:
     """Track supplied identities without inspecting opaque integer factors."""
 
-    def __init__(self, *, max_nodes: int = 1024, max_bytes: int = 1 << 20) -> None:
-        """Set explicit limits for nodes and retained integer payloads."""
-        if max_nodes < 1 or max_bytes < 0:
+    def __init__(
+        self,
+        *,
+        max_nodes: int = 1024,
+        max_bytes: int = 1 << 20,
+        max_result_bits: int = 1 << 20,
+    ) -> None:
+        """Limit nodes, retained integer payloads, and intermediate result bits.
+
+        Result checks use conservative upper bounds before allocation.
+        """
+        if max_nodes < 1 or max_bytes < 0 or max_result_bits < 1:
             msg = "invalid provenance budget"
             raise ValueError(msg)
         self._token = object()
         self._max_nodes = max_nodes
         self._max_bytes = max_bytes
+        self._max_result_bits = max_result_bits
         self._nodes: list[Node] = []
         self._intern: dict[tuple[str, tuple[int, ...], int], Node] = {}
         self._cache: dict[tuple[int, int], int] = {}
@@ -67,6 +77,9 @@ class Provenance:
         if not isinstance(value, int):
             msg = "value must be an integer"
             raise TypeError(msg)
+        if abs(value).bit_length() > self._max_result_bits:
+            msg = "result bit budget exceeded"
+            raise ValueError(msg)
         return self._node("atom", (), value)
 
     def multiply(self, left: Node, right: Node) -> Node:
@@ -95,7 +108,7 @@ class Provenance:
             self._check(factor)
         actual = 1
         for factor in factors:
-            actual *= self.evaluate(factor)
+            actual = self._multiply_checked(actual, self.evaluate(factor))
         if actual != value:
             msg = "supplied factors do not match"
             raise ValueError(msg)
@@ -111,22 +124,31 @@ class Provenance:
             self._retained += size
         return value
 
-    def _base(self, node: Node) -> int:
-        if node.kind == "atom":
-            return node.value
-        if node.kind == "div":
-            numerator = self.evaluate(self._nodes[node.inputs[0]])
-            denominator = self.evaluate(self._nodes[node.inputs[1]])
-            quotient, remainder = divmod(numerator, denominator)
-            if remainder:
-                msg = "division is not exact"
-                raise ValueError(msg)
-            return quotient
-        return self.evaluate(node)
+    def _multiply_checked(self, left: int, right: int) -> int:
+        if not left or not right:
+            return 0
+        if abs(left) == 1:
+            return left * right
+        if abs(right) == 1:
+            return left * right
+        if abs(left).bit_length() + abs(right).bit_length() > self._max_result_bits:
+            msg = "result bit budget exceeded"
+            raise ValueError(msg)
+        return left * right
 
-    def evaluate(self, node: Node) -> int:
-        """Evaluate the explicit expression, combining repeated known factors."""
-        root = self._check(node)
+    def _power_checked(self, base: int, exponent: int) -> int:
+        magnitude = abs(base)
+        if magnitude > 1:
+            width = magnitude.bit_length()
+            bound = (
+                (width - 1) * exponent + 1 if magnitude & (magnitude - 1) == 0 else width * exponent
+            )
+            if bound > self._max_result_bits:
+                msg = "result bit budget exceeded"
+                raise ValueError(msg)
+        return int(pow(base, exponent))
+
+    def _factors(self, root: int) -> dict[int, int]:
         counts: dict[int, int] = {root: 1}
         factors: dict[int, int] = {}
         for index in range(root, -1, -1):
@@ -142,18 +164,59 @@ class Provenance:
                 counts[child] = counts.get(child, 0) + multiplicity * current.value
             else:
                 factors[index] = factors.get(index, 0) + multiplicity
-        result = 1
-        for index, exponent in factors.items():
-            if exponent == 0:
+        return factors
+
+    def evaluate(self, node: Node) -> int:  # noqa: C901, PLR0912
+        """Evaluate iteratively with a local memo, even when the retained cache is full.
+
+        A zero exponent yields one without evaluating its base, including an
+        inexact or zero-divisor expression. The bit guard uses conservative
+        upper bounds and can reject a result that would fit.
+        """
+        root = self._check(node)
+        local: dict[int, int] = {}
+        work: list[tuple[str, int, bool]] = [("expr", root, False)]
+        while work:
+            kind, index, ready = work.pop()
+            if kind == "div":
+                if index in local:
+                    continue
+                numerator, denominator = self._nodes[index].inputs
+                if not ready:
+                    work.append(("div", index, True))
+                    if denominator not in local:
+                        work.append(("expr", denominator, False))
+                    if numerator not in local:
+                        work.append(("expr", numerator, False))
+                    continue
+                quotient, remainder = divmod(local[numerator], local[denominator])
+                if remainder:
+                    msg = "division is not exact"
+                    raise ValueError(msg)
+                local[index] = quotient
                 continue
-            key = (index, exponent)
-            if key in self._cache:
-                value = self._cache[key]
-                self.cache_hits += 1
-            else:
-                base = self._base(self._nodes[index])
-                if exponent == 2:  # noqa: PLR2004
-                    self.squares += 1
-                value = self._remember(key, pow(base, exponent))
-            result *= value
-        return result
+            if index in local:
+                continue
+            factors = self._factors(index)
+            missing = [
+                part for part in factors if self._nodes[part].kind == "div" and part not in local
+            ]
+            if missing:
+                work.append(("expr", index, True))
+                work.extend(("div", part, False) for part in missing)
+                continue
+            result = 1
+            for part, exponent in factors.items():
+                key = (part, exponent)
+                if key in self._cache:
+                    value = self._cache[key]
+                    self.cache_hits += 1
+                else:
+                    current = self._nodes[part]
+                    base = current.value if current.kind == "atom" else local[part]
+                    if exponent == 2:  # noqa: PLR2004
+                        self.squares += 1
+                    value = self._remember(key, self._power_checked(base, exponent))
+                result = self._multiply_checked(result, value)
+            local[index] = result
+        return local[root]

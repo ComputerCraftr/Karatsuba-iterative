@@ -53,3 +53,26 @@ def test_compact_dag_and_powers() -> None:
     assert graph.evaluate(expression) == 1
     zero = graph.atom(0)
     assert graph.evaluate(graph.power(zero, 0)) == 1
+
+
+def test_deep_shared_divisions_with_full_retained_budget() -> None:
+    graph = Provenance(max_nodes=3000, max_bytes=1, max_result_bits=64)
+    node = graph.atom(1)
+    for _ in range(1200):
+        node = graph.divide(graph.multiply(node, node), node)
+    assert graph.evaluate(node) == 1
+    assert graph.evaluate(node) == 1
+    assert graph.cache_hits == 0
+
+
+def test_power_guard_and_zero_exponent() -> None:
+    graph = Provenance(max_nodes=50, max_bytes=64, max_result_bits=64)
+    two, zero = graph.atom(2), graph.atom(0)
+    assert graph.evaluate(graph.power(two, 63)) == 2**63
+    with pytest.raises(ValueError, match="result bit budget"):
+        graph.evaluate(graph.power(two, 10**50))
+    invalid = graph.divide(two, zero)
+    assert graph.evaluate(graph.power(invalid, 0)) == 1
+    with pytest.raises(ZeroDivisionError):
+        graph.evaluate(invalid)
+    assert graph.evaluate(graph.power(zero, 0)) == 1
