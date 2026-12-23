@@ -75,3 +75,14 @@ def test_generator_pairs_and_validation_before_zero() -> None:
     assert verify_factorization(-108, (iter(pair) for pair in [(2, 2), (-3, 3)]))
     with pytest.raises(ValueError, match="nonnegative"):
         verify_factorization(0, [(0, 1), (2, -1)])
+
+
+def test_residue_collision_requires_exact_equality() -> None:
+    terms = [(15, 20), (15, 10), (21, 13), (8, 25)]
+    target = 15**30 * 21**13 * 8**25
+    wrong = target ^ (1 << 80)
+    assert wrong.bit_length() == target.bit_length()
+    assert wrong % (1 << 64) == target % (1 << 64)
+    assert verify_factorization(target, terms)
+    assert not verify_factorization(wrong, terms)
+    assert not verify_factorization(-target, terms)
